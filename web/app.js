@@ -20,7 +20,10 @@ const state = {
   analysis: null,
   mapping: null,
   defaultOutput: '',
-  preview: { ok: true, args: [], reason: '', output_error: '', output_exists: false },
+  preview: {
+    ok: true, args: [], reason: '', output_error: '', output_exists: false,
+    audio_titles: [], subtitle_titles: [], srt_titles: [],
+  },
   lookup: { loading: false, matches: [], error: '' },
   job: null,
   writing: false,
@@ -486,6 +489,9 @@ async function requestPreview() {
       reason: reply.reason ?? '',
       output_error: reply.output_error ?? '',
       output_exists: !!reply.output_exists,
+      audio_titles: reply.audio_titles ?? [],
+      subtitle_titles: reply.subtitle_titles ?? [],
+      srt_titles: reply.srt_titles ?? [],
     };
   } catch (err) {
     if (seq !== previewSeq) return;
@@ -495,10 +501,42 @@ async function requestPreview() {
       reason: String(err?.message ?? err),
       output_error: '',
       output_exists: false,
+      audio_titles: [],
+      subtitle_titles: [],
+      srt_titles: [],
     };
   }
   updateConfig();
   updateOutputWarning();
+  updateTrackTitles();
+}
+
+function defaultAudioTitle(index) {
+  const hit = (state.preview.audio_titles || []).find((t) => t.index === index);
+  return hit ? hit.title : '';
+}
+
+function defaultSubtitleTitle(index) {
+  const hit = (state.preview.subtitle_titles || []).find((t) => t.index === index);
+  return hit ? hit.title : '';
+}
+
+function defaultSrtTitle(name) {
+  const hit = (state.preview.srt_titles || []).find((t) => t.name === name);
+  return hit ? hit.title : '';
+}
+
+function updateTrackTitles() {
+  if (!state.analysis) return;
+  for (const s of state.analysis.streams) {
+    if (s.kind === 'audio') {
+      const input = document.querySelector(`input[data-key="ttl:a:${s.index}"]`);
+      if (input) input.placeholder = defaultAudioTitle(s.index) || s.title || '';
+    } else if (s.kind === 'subtitle') {
+      const input = document.querySelector(`input[data-key="ttl:s:${s.index}"]`);
+      if (input) input.placeholder = defaultSubtitleTitle(s.index) || s.title || '';
+    }
+  }
 }
 
 // Both path boxes carry an inline note while they have a problem: the input
@@ -935,7 +973,7 @@ function renderPanels() {
           right.push(compRow('Title', textField({
             key: `ttl:a:${idx}`,
             value: track.track_title,
-            placeholder: s.title || '',
+            placeholder: defaultAudioTitle(idx) || s.title || '',
             oninput: (v) => { track.track_title = v; schedulePreview(); },
           })));
         } else {
@@ -988,7 +1026,7 @@ function renderPanels() {
           right.push(compRow('Title', textField({
             key: `ttl:s:${idx}`,
             value: track.track_title,
-            placeholder: s.title || '',
+            placeholder: defaultSubtitleTitle(idx) || s.title || '',
             oninput: (v) => { track.track_title = v; schedulePreview(); },
           })));
         } else {
@@ -1019,12 +1057,13 @@ function renderPanels() {
         const act = skipped ? 'skip' : 'copy';
         const cls = rowClass();
         const btn = cycleButton(`cyc:srt:${i}`, act, () => toggleSrt(name));
+        const srtTitle = defaultSrtTitle(name);
         rows.push(h('div', { class: cls },
           h('div', { class: 'band' }, `${name} · SRT`),
           cellsRow(
-            [roRow('Codec', 'SRT'), roRow('Language', 'eng')],
+            [roRow('Title', srtTitle), roRow('Codec', 'SRT'), roRow('Language', 'eng')],
             btn,
-            [roRow('Codec', 'SRT'), roRow('Language', 'eng')])));
+            [roRow('Title', srtTitle), roRow('Codec', 'SRT'), roRow('Language', 'eng')])));
       }
       nodes.push(section('SUBTITLES', rows));
     }
@@ -1084,7 +1123,12 @@ async function loadFile(name) {
     state.analysis = reply.analysis;
     state.mapping = normalizeMapping(reply.default_mapping);
     state.defaultOutput = state.mapping.output || '';
-    state.preview = { ok: true, args: [], reason: '', output_error: '', output_exists: false };
+    state.preview = {
+      ok: true, args: [], reason: '', output_error: '', output_exists: false,
+      audio_titles: reply.audio_titles ?? [],
+      subtitle_titles: reply.subtitle_titles ?? [],
+      srt_titles: reply.srt_titles ?? [],
+    };
     setStatus(target);
     renderPanels();
     await requestPreview();

@@ -45,8 +45,9 @@ as they land.
   (nothing overwritten), an invalid mapping rejected before any job, two
   queued writes producing distinct outputs, cancellation of an active job
   removing its partial output, and temp chapter/log cleanup on every path;
-  produced media is checked with ffprobe (copied video, mapped audio, subtitle
-  tracks, title metadata, chapters). Rejected requests leave the server
+  produced media is checked with ffprobe (copied video, mapped audio with its
+  codec-based track title and `eng` language, subtitle tracks with their
+  English/forced/SDH titles, title metadata, chapters). Rejected requests leave the server
   answering, and a missing input degrades the call.
 - Live browser check: `mise run serve -- --root tmp/fixtures`, open
   `http://127.0.0.1:8080/`, and drive it — the status line names the
@@ -76,8 +77,10 @@ as they land.
   zebra tint with the common line in accent ink across the split, the Title
   band carries the duration, the left mirror shows the input's Title / Codec
   / Language boxes and the right side swaps them for native controls by
-  state (Copy: track-title input and language select; Transcode: codec
-  select too; Skip: read-only mirror; video rows never editable), the Title
+  state (Copy: track-title input whose placeholder shows the server-computed
+  default like `AAC Stereo` / `English SDH`, and language select defaulting
+  `und` to `eng`; Transcode: codec select too; Skip: read-only mirror; video
+  rows never editable), external SRT rows also show their derived Title, the Title
   section's Look up button is disabled (with a hover hint) while the Path box
   is invalid, edited-but-unloaded or loading, and otherwise either fills
   title/year/comment directly when one candidate matches (with the `(film)`

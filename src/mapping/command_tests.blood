@@ -239,6 +239,62 @@ test "output format validation rejects bad templates" {
     assert output_format_error("<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>") == ""
 }
 
+test "und and missing languages default to eng and audio titles are exposed" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "und", 2, "", "", "", false, false, 0),
+        st(2, "audio", "eac3", "", 1, "", "", "", false, false, 0),
+        st(3, "audio", "aac", "fre", 2, "", "", "", false, false, 0),
+        st(4, "subtitle", "subrip", "und", 0, "", "", "", false, false, 40),
+    ])
+    let choice = default_mapping(a)
+    assert choice.tracks[1].language == "eng"
+    assert choice.tracks[2].language == "eng"
+    assert choice.tracks[3].language == ""
+    assert choice.tracks[4].language == "eng"
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:1 language=eng")
+    assert joined.contains("-metadata:s:2 language=eng")
+    assert joined.contains("-metadata:s:3 language=eng")
+    assert !joined.contains("language=und")
+    assert joined.contains("-metadata:s:1 title=AAC Stereo")
+    assert joined.contains("-metadata:s:2 title=Dolby Digital+ Mono")
+    let titles = audio_titles(a, choice)
+    assert titles.len() == 2
+    assert titles[0].index == 1 && titles[0].title == "AAC Stereo"
+    assert titles[1].index == 2 && titles[1].title == "Dolby Digital+ Mono"
+
+    // An explicit override still wins over the default normalization.
+    let over = default_mapping(a)
+    over.tracks[1].language = "und"
+    let argv2 = build_command(a, over, IN, CH, 1, OUT, [])?
+    assert std.text.join(argv2, " ").contains("-metadata:s:1 language=und")
+}
+
+test "subtitle title hints mirror the builder heuristics" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 100),
+        st(2, "subtitle", "subrip", "und", 0, "", "", "", false, false, 200),
+        st(3, "subtitle", "subrip", "eng", 0, "", "", "SDH", false, false, 50),
+        st(4, "subtitle", "subrip", "eng", 0, "", "", "", true, false, 50),
+    ])
+    a.external_srt = ["movie.srt", "movie.forced.srt", "movie.sdh.srt"]
+    let choice = default_mapping(a)
+    let titles = subtitle_titles(a, choice)
+    assert titles.len() == 4
+    assert titles[0].index == 1 && titles[0].title == "English"
+    assert titles[1].index == 2 && titles[1].title == "English SDH"
+    assert titles[2].index == 3 && titles[2].title == "English SDH"
+    assert titles[3].index == 4 && titles[3].title == "English (Forced)"
+    let srts = srt_titles(a, choice)
+    assert srts.len() == 3
+    assert srts[0].title == "English"
+    assert srts[1].title == "English (Forced)"
+    assert srts[2].title == "English SDH"
+}
+
 test "default mapping handles a basic English movie" {
     let a = an([
         st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),

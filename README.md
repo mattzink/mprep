@@ -26,7 +26,9 @@ that fills title, year and synopsis from online search (with a match chooser
 when several films arise) and updates the output path to
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv` (smart-replacing
 illegal filename characters, e.g. `:` → ` - `, while typed output names with
-illegal characters show a red error) — and one emoji cycle button per
+illegal characters show a red error), with server-computed default audio and
+subtitle track titles shown as field placeholders and `und` languages
+defaulting to `eng` — and one emoji cycle button per
 row in the middle column walking Copy / Transcode / Skip with a hover chip
 naming it (external SRTs are rows too). Over a natively scrolling panel region;
 the full built command — produced by the shared mapping package via the server

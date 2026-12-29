@@ -14,6 +14,9 @@ pub struct AnalysisRequest {
 pub struct AnalysisReply {
     pub analysis: mapping.Analysis
     pub default_mapping: mapping.UserMapping
+    pub audio_titles: Vec<mapping.TrackTitle> = []
+    pub subtitle_titles: Vec<mapping.TrackTitle> = []
+    pub srt_titles: Vec<mapping.SrtTitle> = []
 }
 
 /// The preview request: the analysis the UI holds plus the user's mapping.
@@ -37,6 +40,9 @@ pub struct CommandReply {
     pub output_error: str = ""
     pub output_exists: bool = false
     pub matched_output: str = ""
+    pub audio_titles: Vec<mapping.TrackTitle> = []
+    pub subtitle_titles: Vec<mapping.TrackTitle> = []
+    pub srt_titles: Vec<mapping.SrtTitle> = []
 }
 
 /// The write request: the input file and the user's mapping. The server
@@ -113,12 +119,23 @@ pub fn preview_reply(req: CommandRequest, output_format: str) -> CommandReply {
     } else {
         mapping.matched_output_path(req.analysis, req.mapping)
     }
+    let audio_titles = mapping.audio_titles(req.analysis, req.mapping)
+    let subtitle_titles = mapping.subtitle_titles(req.analysis, req.mapping)
+    let srt_titles = mapping.srt_titles(req.analysis, req.mapping)
     let built = try { mapping.preview_command(req.analysis, req.mapping)? } catch {
         mapping.InvalidMapping { reason } => {
-            return CommandReply { ok: false, args: [], reason: reason.clone(), output_error: output_error, matched_output: matched_output }
+            return CommandReply {
+                ok: false, args: [], reason: reason.clone(), output_error: output_error,
+                matched_output: matched_output, audio_titles: audio_titles,
+                subtitle_titles: subtitle_titles, srt_titles: srt_titles,
+            }
         }
     }
-    CommandReply { ok: true, args: built, reason: "", output_error: output_error, matched_output: matched_output }
+    CommandReply {
+        ok: true, args: built, reason: "", output_error: output_error,
+        matched_output: matched_output, audio_titles: audio_titles,
+        subtitle_titles: subtitle_titles, srt_titles: srt_titles,
+    }
 }
 
 /// True when the mapping's output path resolves under the media root and a
@@ -190,7 +207,14 @@ layer Media.Live(root: str, output_format: str): Media needs { std.sys.Fs, std.s
         for entry in std.sys.Fs.list(dir)? {
             taken.push(entry.name.clone())
         }
-        AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, taken) }
+        let default_mapping = default_mapping_for(analysis, taken)
+        AnalysisReply {
+            analysis: analysis
+            default_mapping: default_mapping
+            audio_titles: mapping.audio_titles(analysis, default_mapping)
+            subtitle_titles: mapping.subtitle_titles(analysis, default_mapping)
+            srt_titles: mapping.srt_titles(analysis, default_mapping)
+        }
     }
 
     fn command(req: CommandRequest) -> CommandReply {

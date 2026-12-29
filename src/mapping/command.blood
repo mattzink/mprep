@@ -24,13 +24,27 @@ pub struct TrackChoice {
     pub preset: str
     pub track_title: str = ""
     /// Language tag override for the output track; empty falls back to the
-    /// track's own input language. The baseline hardcodes `eng`; writing the
-    /// track's language (and allowing an override) is a deliberate deviation.
+    /// track's own input language, with `und`/missing normalized to `eng`.
     pub language: str = ""
 }
 
+/// A computed default title for a mapped stream, used for UI hints.
+@derive(std.Json)
+pub struct TrackTitle {
+    pub index: u64
+    pub title: str
+}
+
+/// A computed default title for an external SRT, used for UI hints.
+@derive(std.Json)
+pub struct SrtTitle {
+    pub name: str
+    pub title: str
+}
+
 /// The language tag the builder writes for a stream: the override when set,
-/// otherwise the track's own input language.
+/// otherwise the track's own input language with `und`/missing mapped to
+/// `eng` by default.
 priv fn language_of(choice: UserMapping, index: u64, input_lang: str) -> str {
     for t in choice.tracks {
         if t.index == index {
@@ -39,7 +53,11 @@ priv fn language_of(choice: UserMapping, index: u64, input_lang: str) -> str {
             }
         }
     }
-    input_lang.clone()
+    if input_lang.len() == 0 || input_lang == "und" {
+        "eng"
+    } else {
+        input_lang.clone()
+    }
 }
 
 @derive(std.Json)
@@ -111,7 +129,9 @@ pub fn default_mapping(analysis: Analysis) -> UserMapping {
         } else {
             action = "skip"
         }
-        tracks.push(TrackChoice { index: s.index, action: action, preset: preset })
+        let language = if (s.kind == "audio" || s.kind == "subtitle")
+            && (s.language.len() == 0 || s.language == "und") { "eng" } else { "" }
+        tracks.push(TrackChoice { index: s.index, action: action, preset: preset, language: language })
     }
     UserMapping { tracks: tracks, title: "", year: "", comment: "" }
 }
@@ -407,6 +427,82 @@ fn audio_title_for(s: StreamInfo, action: str, preset: str) -> str {
     full
 }
 
+/// The computed default titles for mapped audio streams, sent to the UI so
+/// the Title field can show the codec-based default when no override is set.
+pub fn audio_titles(analysis: Analysis, choice: UserMapping) -> Vec<TrackTitle> {
+    let out: Vec<TrackTitle> = []
+    for s in analysis.streams {
+        if s.kind == "audio" {
+            let .Some((action, preset)) = choice_for(choice, s.index) else { continue }
+            if action != "skip" {
+                out.push(TrackTitle { index: s.index, title: audio_title_for(s, action, preset) })
+            }
+        }
+    }
+    out
+}
+
+fn subtitle_tag(s: StreamInfo, ordinal: u64, first_frames: u64) -> (str, str) {
+    let sub_title = "English"
+    let forced_out = "0"
+    if s.forced || s.title.contains("Forced") {
+        sub_title = "English (Forced)"
+        forced_out = "forced"
+    } else if s.hearing_impaired || s.title.contains("SDH") || s.title.contains("CC") {
+        sub_title = "English SDH"
+    } else if ordinal == 1 && first_frames > 0 && s.frames > first_frames {
+        sub_title = "English SDH"
+    }
+    (sub_title, forced_out)
+}
+
+fn external_srt_tag(name: str) -> (str, str) {
+    let low = std.text.lower(file_basename(name))
+    let ext_title = "English"
+    let forced_out = "0"
+    if low.contains("forced") {
+        ext_title = "English (Forced)"
+        forced_out = "forced"
+    } else if low.contains("sdh") || low.contains("cc") {
+        ext_title = "English SDH"
+    }
+    (ext_title, forced_out)
+}
+
+/// The computed default titles for mapped embedded subtitle streams, following
+/// the same forced/SDH/frame-size heuristics the builder writes.
+pub fn subtitle_titles(analysis: Analysis, choice: UserMapping) -> Vec<TrackTitle> {
+    let out: Vec<TrackTitle> = []
+    let first_sub_frames = 0u64
+    let mapped_subs = 0u64
+    for s in analysis.streams {
+        if s.kind == "subtitle" {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action == "skip" {
+                continue
+            }
+            let (title, _) = subtitle_tag(s, mapped_subs, first_sub_frames)
+            out.push(TrackTitle { index: s.index, title: title })
+            if mapped_subs == 0 {
+                first_sub_frames = s.frames
+            }
+            mapped_subs += 1
+        }
+    }
+    out
+}
+
+/// The computed default titles for external SRTs, matching the filename
+/// heuristics the builder writes.
+pub fn srt_titles(analysis: Analysis, _choice: UserMapping) -> Vec<SrtTitle> {
+    let out: Vec<SrtTitle> = []
+    for srt in analysis.external_srt {
+        let (title, _) = external_srt_tag(srt)
+        out.push(SrtTitle { name: srt.clone(), title: title })
+    }
+    out
+}
+
 /// The transcode target for an audio stream: a named preset's fixed bitrate,
 /// or — with no preset — the default E-AC-3 rule (256k for two channels or
 /// fewer, 768k otherwise), which pcm and flac defaults share.
@@ -581,16 +677,8 @@ pub fn build_command(
             if action == "skip" {
                 continue
             }
-            let sub_title = "English"
-            let forced_out = "0"
-            if s.forced || s.title.contains("Forced") {
-                sub_title = "English (Forced)"
-                forced_out = "forced"
-            } else if s.hearing_impaired || s.title.contains("SDH") || s.title.contains("CC") {
-                sub_title = "English SDH"
-            } else if mapped_subs == 1 && first_sub_frames > 0 && s.frames > first_sub_frames {
-                sub_title = "English SDH"
-            }
+            let (default_title, forced_out) = subtitle_tag(s, mapped_subs, first_sub_frames)
+            let sub_title = default_title
             let override = track_title_of(choice, s.index)
             if override.len() > 0 {
                 sub_title = override
@@ -613,15 +701,7 @@ pub fn build_command(
         if srt_skipped(choice, srt) {
             continue
         }
-        let low = std.text.lower(file_basename(srt))
-        let ext_title = "English"
-        let forced_out = "0"
-        if low.contains("forced") {
-            ext_title = "English (Forced)"
-            forced_out = "forced"
-        } else if low.contains("sdh") || low.contains("cc") {
-            ext_title = "English SDH"
-        }
+        let (ext_title, forced_out) = external_srt_tag(srt)
         args.push("-metadata:s:${target}")
         args.push("language=eng")
         args.push("-metadata:s:${target}")

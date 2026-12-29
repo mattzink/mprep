@@ -147,8 +147,14 @@ try {
   if (outProbe) {
     const streams = outProbe.streams
     check(streams.some((s) => s.codec_type === 'video' && s.codec_name === 'h264'), 'output carries the copied h264 video')
-    check(streams.filter((s) => s.codec_type === 'audio').length === 1, 'output carries the mapped audio track')
-    check(streams.filter((s) => s.codec_type === 'subtitle').length === 3, 'output carries subtitle track + two external SRTs')
+    const audioStreams = streams.filter((s) => s.codec_type === 'audio')
+    check(audioStreams.length === 1, 'output carries the mapped audio track')
+    check(audioStreams[0]?.tags?.title === 'AAC Mono', 'audio track gets the codec-based title')
+    check(audioStreams[0]?.tags?.language === 'eng', 'audio track keeps the eng language tag')
+    const subtitleStreams = streams.filter((s) => s.codec_type === 'subtitle')
+    check(subtitleStreams.length === 3, 'output carries subtitle track + two external SRTs')
+    check(subtitleStreams[0]?.tags?.title === 'English', 'embedded subtitle gets the English title')
+    check(subtitleStreams.map((s) => s.tags?.title).includes('English (Forced)'), 'forced SRT gets the forced title')
     check(outProbe.format.tags?.title === 'movie', 'global title metadata applied')
     check((outProbe.chapters ?? []).length === 2, 'chapters remapped into the output')
   }

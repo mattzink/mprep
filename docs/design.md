@@ -121,6 +121,11 @@ the default E-AC-3 rule (256k for two channels or fewer, 768k otherwise),
 which is what the pcm and FLAC defaults produce. Transcoded audio titles
 follow the output codec, so default FLAC/PCM tracks are titled `Dolby
 Digital+` while a manually copied FLAC track keeps `FLAC Lossless`.
+Subtitle titles default to `English`, `English (Forced)` or `English SDH`
+from disposition/title tags and the second-subtitle frame-count heuristic;
+external SRTs derive the same titles from their file names. Input languages
+of `und` or missing default to `eng`; other languages keep their own tag
+unless the user overrides the select.
 
 Index arithmetic follows output slots, quirks included: `-c:a:N`
 counts audio outputs, `-c:s:N` counts subtitle outputs, and
@@ -296,18 +301,19 @@ Each row's components carry the stream's metadata: a Title box, a Codec box
 and a Language box — read-only on the left with the input's values. The
 right side swaps components for native controls by the row's state: Copy
 opens the metadata edits — the track-title field (the mapping's
-`track_title` override, empty leaving the builder's computed title in place)
-and a language select — and Transcode additionally opens the codec select
-(Auto/AAC/Opus/E-AC-3, the empty preset the builder reads as the default
-E-AC-3 bitrate rule); Skip leaves every component read-only, because a skipped
-stream has nothing in the output to shape. Video rows never turn editable on
-the right: the builder strips video metadata. The language select offers a
-fixed common list, adding the track's own language when it sits outside the
-list. The builder writes a track's own language unless the select overrides
-it — the baseline hardcodes `eng`, so writing the track's language is a
-deliberate, recorded deviation; the synthetic fixtures map only English
-tracks. External SRTs sit in the Subtitles section as
-rows with the cycle button plus read-only SRT codec and `eng` language boxes.
+`track_title` override, empty leaving the builder's computed title in place;
+the input placeholder shows the server-computed default — the audio codec
+title or the subtitle's `English` / `English SDH` name) and a language select
+— and Transcode additionally opens the codec select (Auto/AAC/Opus/E-AC-3,
+the empty preset the builder reads as the default E-AC-3 bitrate rule); Skip
+leaves every component read-only, because a skipped stream has nothing in the
+output to shape. Video rows never turn editable on the right: the builder
+strips video metadata. The language select offers a fixed common list, adding
+the track's own language when it sits outside the list; `und`/missing input
+languages default to `eng`, and other languages keep their own tag unless the
+select overrides them. External SRTs sit in the Subtitles section as rows
+with the cycle button plus read-only Title, SRT codec and `eng` language
+boxes.
 
 The middle button is a single click-cycler, not a segmented control: it walks
 the row's applicable actions — Copy → Transcode → Skip → Copy for audio and
@@ -341,11 +347,13 @@ output-exists warning reflects the newly written file.
 
 - `GET /api/files` — media files under the root, recursively, most recently
   modified first.
-- `POST /api/analysis` — `{ file }` → `{ analysis, default_mapping }` (the
-  default mapping carries the stem title and the free `.mkv` output path
-  beside the input).
+- `POST /api/analysis` — `{ file }` → `{ analysis, default_mapping,
+  audio_titles, subtitle_titles, srt_titles }` (the default mapping carries
+  the stem title and the free `.mkv` output path beside the input, plus the
+  computed track-title hints).
 - `POST /api/command` — `{ analysis, mapping }` → `{ ok, args, reason,
-  output_error, output_exists, matched_output }`.
+  output_error, output_exists, matched_output, audio_titles,
+  subtitle_titles, srt_titles }`.
 - `POST /api/lookup` — `{ title, file }` → `{ ok, matches, error }`: online
   title/year/synopsis candidates ranked against the embedded title and file
   name.
