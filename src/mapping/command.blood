@@ -50,6 +50,14 @@ pub struct ChapterChoice {
     pub title: str
 }
 
+/// The output title for one external SRT, addressed by its analysis name.
+/// Empty titles fall back to the filename-derived default.
+@derive(std.Json)
+pub struct SrtChoice {
+    pub name: str
+    pub title: str
+}
+
 /// The language tag the builder writes for a stream: the override when set,
 /// otherwise the track's own input language with `und`/missing mapped to
 /// `eng` by default.
@@ -77,9 +85,15 @@ pub struct UserMapping {
     /// External SRT paths the user excluded; everything else next to the
     /// input is included as SRT by default.
     pub skip_srts: Vec<str> = []
+    /// Per-external-SRT output titles; entries with an empty title (or no
+    /// entry) fall back to the filename-derived default.
+    pub srt_titles: Vec<SrtChoice> = []
     /// Per-chapter output titles; chapters without an entry (or with an empty
     /// title) default to `Chapter N`, numbered from 1 in analysis order.
     pub chapters: Vec<ChapterChoice> = []
+    /// Chapters are copied into the output by default; "skip" drops chapter
+    /// data from the output.
+    pub chapter_action: str = "copy"
     /// Output file path; its extension selects the container (`.mkv` or
     /// `.mp4`) and the subtitle transcode target. Empty means the input stem
     /// plus `.mkv` beside the input.
@@ -291,14 +305,31 @@ fn sanitize_output_path(path: str) -> str {
     std.text.join(cleaned, "/")
 }
 
+/// True when two SRT references name the same file, comparing basenames so
+/// analysis-relative names and absolute server paths both match.
+fn same_srt(a: str, b: str) -> bool {
+    a == b || file_basename(a) == file_basename(b)
+}
+
 /// True when the user excluded this external SRT from the output.
 fn srt_skipped(choice: UserMapping, srt: str) -> bool {
     for x in choice.skip_srts {
-        if x == srt {
+        if same_srt(x, srt) {
             return true
         }
     }
     false
+}
+
+/// The user's external-SRT title override, or empty when the computed title
+/// stands.
+fn srt_title_of(choice: UserMapping, srt: str) -> str {
+    for s in choice.srt_titles {
+        if same_srt(s.name, srt) {
+            return s.title.clone()
+        }
+    }
+    ""
 }
 
 fn kind_at(analysis: Analysis, index: u64) -> Option<str> {
@@ -320,6 +351,9 @@ fn codec_at(analysis: Analysis, index: u64) -> str {
 }
 
 fn validate(analysis: Analysis, choice: UserMapping, container: str) fails { InvalidMapping } {
+    if choice.chapter_action != "" && choice.chapter_action != "copy" && choice.chapter_action != "skip" {
+        fail InvalidMapping { reason: "unknown chapters action '${choice.chapter_action}'" }
+    }
     let seen: Vec<u64> = []
     for t in choice.tracks {
         if seen.contains(t.index) {
@@ -671,7 +705,7 @@ pub fn build_command(
         ext_input += 1
     }
 
-    if chapter_lines > 2 {
+    if choice.chapter_action != "skip" && chapter_lines > 2 {
         args.push("-map_chapters")
         args.push("1")
     } else {
@@ -763,7 +797,9 @@ pub fn build_command(
         if srt_skipped(choice, srt) {
             continue
         }
-        let (ext_title, forced_out) = external_srt_tag(srt)
+        let (default_title, forced_out) = external_srt_tag(srt)
+        let override = srt_title_of(choice, srt)
+        let ext_title = if override.len() > 0 { override } else { default_title }
         args.push("-metadata:s:${target}")
         args.push("language=eng")
         args.push("-metadata:s:${target}")

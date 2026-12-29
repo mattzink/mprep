@@ -32,7 +32,7 @@ as they land.
   title, overrides and container extension), filename sanitization (smart
   replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), illegal
   filename character validation, and chapter title rewriting (default
-  `Chapter N`, custom/Copy As-Is titles, missing title insertion) are
+  `Chapter N`, custom/Copy Source titles, missing title insertion) are
   unit-tested over embedded fixture text.
 
 ## Frontend verification
@@ -49,8 +49,9 @@ as they land.
   removing its partial output, and temp chapter/log cleanup on every path;
   produced media is checked with ffprobe (copied video, mapped audio with its
   codec-based track title and `eng` language, subtitle tracks with their
-  English/forced/SDH titles, title metadata, custom chapter titles, and
-  default `Chapter N` chapter titles). Rejected requests leave the server
+  English/forced/SDH titles, a custom external-SRT title override, title
+  metadata, custom chapter titles, default `Chapter N` chapter titles, and a
+  chapter-skip output with no chapters). Rejected requests leave the server
   answering, and a missing input degrades the call.
 - Live browser check: `mise run serve -- --root tmp/fixtures`, open
   `http://127.0.0.1:8080/`, and drive it — a `Scanning media…` spinner shows
@@ -79,19 +80,25 @@ as they land.
   the rejection reason until it is transcoded); there is no separate
   Container row or selector. Sections group File /
   Title / Video / Audio / Chapters / Subtitles, alternating rows wear the
-  zebra tint with the common line in accent ink across the split, the Title
-  band carries the duration, the left mirror shows the input's Title / Codec
+  zebra tint with the common line in yellow across the split (1-based
+  `Stream N` labels, external SRT bands reading `File 'name' · SRT`), the
+  Title band carries the duration, the left mirror shows the input's Title / Codec
   / Language boxes and the right side swaps them for native controls by
   state (Copy: track-title input whose placeholder shows the server-computed
   default like `AAC Stereo` / `English SDH`, and language select defaulting
-  `und` to `eng`; Transcode: codec select too; Skip: read-only mirror; video
-  rows never editable), the Chapters section shows one row per chapter keyed
-  by its time span (no cross-row band), with the input title on the left and
-  an editable Title box on the right defaulting to `Chapter 1`, `Chapter 2`,
-  …, plus one shared Copy As-Is / Use Default button pair in the section
-  header that applies to all rows (plain action buttons that never stay
-  highlighted; custom typing remains allowed), external SRT rows
-  also show their derived Title, the Title
+  `und` to `eng`; Transcode: codec select too; Skip: right side disappears
+  entirely; video rows never editable), the Chapters section is one row whose left/right
+  sides stack every chapter entry keyed by its time span, with the input
+  title on the left and an editable Title box on the right defaulting to
+  `Chapter 1`, `Chapter 2`, …, plus one shared Copy Source / Use Default
+  button pair in the section header and a Copy/Skip cycle button in the
+  middle column spanning the row's height (Copy/Skip applies to the whole
+  chapter row, drops chapter data with `-map_chapters -1` on Skip, hides the
+  right-side title fields and header title buttons on Skip, and tints the row;
+  the Copy Source / Use Default buttons are plain actions that never stay
+  highlighted, custom typing remains allowed), external SRT rows
+  show their derived Title as the placeholder of an editable target Title box
+  on Copy (right side disappears on Skip), the Title
   section's Look up button is disabled (with a hover hint) while the Path box
   is invalid, edited-but-unloaded or loading, and otherwise either fills
   title/year/comment directly when one candidate matches (with the `(film)`

@@ -535,6 +535,21 @@ test "chapter mapping follows the two-line rule" {
     assert !joined_few.contains("-map_chapters 1")
 }
 
+test "chapter skip drops chapter mapping even when chapters exist" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let choice = default_mapping(a)
+    assert choice.chapter_action == "copy"
+    let copied = std.text.join(build_command(a, choice, IN, CH, 11, OUT, [])?, " ")
+    assert copied.contains("-map_chapters 1")
+    choice.chapter_action = "skip"
+    let skipped = std.text.join(build_command(a, choice, IN, CH, 11, OUT, [])?, " ")
+    assert skipped.contains("-map_chapters -1")
+    assert !skipped.contains("-map_chapters 1")
+    let bad = default_mapping(a)
+    bad.chapter_action = "transcode"
+    assert rejected(a, bad)
+}
+
 test "external srt names drive title and disposition heuristics" {
     let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
     let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, ["movie.srt", "movie.forced.srt", "movie.sdh.srt", "movie.cc.srt", "Movie.FORCED.SRT"])?
@@ -545,6 +560,32 @@ test "external srt names drive title and disposition heuristics" {
     assert joined.contains("-metadata:s:4 title=English SDH -disposition:s:4 0")
     // Names are lowercased before the heuristics.
     assert joined.contains("-metadata:s:5 title=English (Forced) -disposition:s:5 forced")
+}
+
+test "external srt title overrides replace filename-derived titles" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    a.external_srt = ["movie.srt", "movie.forced.srt"]
+    let choice = default_mapping(a)
+    choice.srt_titles = [
+        SrtChoice { name: "movie.srt", title: "Custom Captions" },
+        SrtChoice { name: "movie.forced.srt", title: "" },
+    ]
+    let argv = build_command(a, choice, IN, CH, 1, OUT, ["/media/movie.srt", "/media/movie.forced.srt"])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:1 language=eng -metadata:s:1 title=Custom Captions -disposition:s:1 0")
+    assert joined.contains("-metadata:s:2 language=eng -metadata:s:2 title=English (Forced) -disposition:s:2 forced")
+    assert !joined.contains("title=English -disposition:s:1")
+}
+
+test "external srt skip entries match absolute paths by basename" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let choice = default_mapping(a)
+    choice.skip_srts = ["movie.srt"]
+    let argv = build_command(a, choice, IN, CH, 1, OUT, ["/media/movie.srt", "/media/movie.forced.srt"])?
+    let joined = std.text.join(argv, " ")
+    assert !joined.contains("/media/movie.srt")
+    assert joined.contains("-i /media/movie.forced.srt")
+    assert joined.contains("-map 2:0")
 }
 
 test "non-English and non-media streams are skipped" {

@@ -162,7 +162,7 @@ try {
   }
   info('default conversion, logs, ffprobe verification, cleanup')
 
-  // 1b. Custom chapter titles (for example Copy As-Is in the UI) are written
+  // 1b. Custom chapter titles (for example Copy Source in the UI) are written
   // into the chapter metadata instead of the Chapter N defaults.
   const chapterMap = {
     ...mapping,
@@ -180,6 +180,37 @@ try {
   const customTitles = (customProbe?.chapters ?? []).map((c) => c.tags?.title)
   check(customTitles[0] === 'Intro' && customTitles[1] === 'Custom Ending', `custom chapter titles written, got ${customTitles.join(', ')}`)
   info('custom chapter titles')
+
+  // 1c. An external SRT title override is keyed by its analysis name and
+  // written to the output subtitle track title.
+  const srtMap = {
+    ...mapping,
+    output: 'movie-srt-title.mkv',
+    srt_titles: [{ name: 'movie.srt', title: 'Custom Captions' }],
+  }
+  const srtWrite = await post('/api/write', { file: 'movie.mkv', mapping: srtMap })
+  check(srtWrite.ok, `external SRT title write accepted (${srtWrite.error})`)
+  const srtJob = await waitJob(srtWrite.job)
+  check(srtJob.state === 'done', 'external SRT title job finished done')
+  const srtProbe = probe(join(MEDIA, srtWrite.output))
+  const srtTitles = (srtProbe?.streams ?? []).filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.title)
+  check(srtTitles.includes('Custom Captions'), `external SRT title override written, got ${srtTitles.join(', ')}`)
+  check(srtTitles.includes('English (Forced)'), 'other external SRT keeps its derived title')
+  info('external SRT title override')
+
+  // 1d. Skipping chapters drops chapter data from the output entirely.
+  const skipChaptersMap = {
+    ...mapping,
+    output: 'movie-nochapters.mkv',
+    chapter_action: 'skip',
+  }
+  const skipChaptersWrite = await post('/api/write', { file: 'movie.mkv', mapping: skipChaptersMap })
+  check(skipChaptersWrite.ok, `chapter skip write accepted (${skipChaptersWrite.error})`)
+  const skipChaptersJob = await waitJob(skipChaptersWrite.job)
+  check(skipChaptersJob.state === 'done', 'chapter skip job finished done')
+  const noChaptersProbe = probe(join(MEDIA, skipChaptersWrite.output))
+  check((noChaptersProbe?.chapters ?? []).length === 0, `skipped chapters absent from output, got ${(noChaptersProbe?.chapters ?? []).length}`)
+  info('chapter skip')
 
   // 2. A requested existing name gets a counter; nothing is overwritten.
   const clash = { ...mapping, output: 'movie.mkv' }

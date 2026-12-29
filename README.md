@@ -17,8 +17,9 @@ The plain HTML frontend serves at `/` — a FILE section
 first (input path with a media-file dropdown picker and an editable output
 path whose `.mkv`/`.mp4` extension selects the container), then the input analysis grouped
 into Title / Video / Audio / Chapters / Subtitles sections, every stream one
-row: the stream's common line reads once across the split in accent ink,
-alternating rows wear a zebra tint, the two sides use the same components —
+row: the stream's common line reads once across the split in yellow
+(`Stream 1`, `Stream 2`, …; external SRT rows say `File 'name'`), alternating
+rows wear a zebra tint, the two sides use the same components —
 read-only Title / Codec / Language boxes on the left, a mirrored right side
 that swaps them for native controls by state: title and language on Copy,
 codec select on Transcode, nothing on Skip — a Title-section Look up button
@@ -28,11 +29,13 @@ when several films arise) and updates the output path to
 illegal filename characters, e.g. `:` → ` - `, while typed output names with
 illegal characters show a red error), with server-computed default audio and
 subtitle track titles shown as field placeholders and `und` languages
-defaulting to `eng`, and a Chapters editor with time-span-keyed rows,
-per-chapter output titles (defaulting to `Chapter N`) and shared Copy As-Is /
-Use Default header buttons — and one emoji cycle button per
+defaulting to `eng`, and a single-row Chapters editor with time-span-keyed
+entries, per-chapter output titles (defaulting to `Chapter N`), shared Copy
+Source / Use Default header buttons, and a middle Copy/Skip button spanning
+the row that drops chapter data from the output — and one symbol cycle button per
 row in the middle column walking Copy / Transcode / Skip with a hover chip
-naming it (external SRTs are rows too). Over a natively scrolling panel region;
+naming it (external SRTs are rows too, with editable target Title boxes).
+Over a natively scrolling panel region;
 the full built command — produced by the shared mapping package via the server
 API — sits in a readonly textarea drawer behind the footer's Show config
 button (natively selectable and copyable, shell-quoted so arguments with

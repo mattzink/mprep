@@ -6,10 +6,10 @@
 
 const LANGS = ['und', 'eng', 'fre', 'ger', 'spa', 'ita', 'por', 'rus', 'jpn', 'chi', 'kor', 'dut'];
 const PRESETS = [
-  { value: '', label: 'Auto' },
-  { value: 'aac', label: 'AAC' },
-  { value: 'opus', label: 'Opus' },
-  { value: 'eac3', label: 'E-AC-3' },
+  { value: '', label: 'Auto — E-AC-3 256k/768k CBR' },
+  { value: 'aac', label: 'AAC — 256k CBR' },
+  { value: 'opus', label: 'Opus — 192k VBR' },
+  { value: 'eac3', label: 'E-AC-3 — 640k CBR' },
 ];
 const state = {
   files: [],
@@ -127,10 +127,10 @@ function isMp4Output(name) {
   return String(name || '').toLowerCase().endsWith('.mp4');
 }
 
-// The row's common line: index, kind, geometry or channels, flags. Codec,
-// language and title live in the row's components.
+// The row's common line: 1-based stream label, kind, geometry or channels,
+// flags. Codec, language and title live in the row's components.
 function detailText(s) {
-  const parts = [`${s.index} · ${s.kind}`];
+  const parts = [`Stream ${s.index + 1}`, s.kind];
   if (s.kind === 'video' && s.width > 0) parts.push(`${s.width}×${s.height}`);
   else if (s.kind === 'audio' && s.channels > 0) parts.push(`${s.channels} ch`);
   if (s.forced) parts.push('forced');
@@ -139,7 +139,7 @@ function detailText(s) {
 }
 
 function actionEmoji(act) {
-  return act === 'copy' ? '📋' : act === 'transcode' ? '🔁' : '⛔';
+  return act === 'copy' ? '→' : act === 'transcode' ? '🔁' : '⛔';
 }
 
 function actionTip(act) {
@@ -166,7 +166,9 @@ function normalizeMapping(m) {
     year: m?.year ?? '',
     comment: m?.comment ?? '',
     skip_srts: Array.isArray(m?.skip_srts) ? m.skip_srts.slice() : [],
+    srt_titles: (m?.srt_titles ?? []).map((s) => ({ name: s.name ?? '', title: s.title ?? '' })),
     chapters: (m?.chapters ?? []).map((c) => ({ index: c.index, title: c.title ?? '' })),
+    chapter_action: m?.chapter_action === 'skip' ? 'skip' : 'copy',
     output: m?.output ?? '',
   };
   for (const t of m?.tracks ?? []) {
@@ -188,6 +190,16 @@ function trackOf(index) {
     state.mapping.tracks.push(t);
   }
   return t;
+}
+
+function srtChoiceOf(name) {
+  let s = (state.mapping.srt_titles || []).find((x) => x.name === name);
+  if (!s) {
+    if (!state.mapping.srt_titles) state.mapping.srt_titles = [];
+    s = { name, title: '' };
+    state.mapping.srt_titles.push(s);
+  }
+  return s;
 }
 
 function chapterOf(index) {
@@ -549,6 +561,11 @@ function updateTrackTitles() {
       if (input) input.placeholder = defaultSubtitleTitle(s.index) || s.title || '';
     }
   }
+  const srts = state.analysis.external_srt || [];
+  for (let i = 0; i < srts.length; i++) {
+    const input = document.querySelector(`input[data-key="ttl:srt:${i}"]`);
+    if (input) input.placeholder = defaultSrtTitle(srts[i]) || input.placeholder;
+  }
 }
 
 // Both path boxes carry an inline note while they have a problem: the input
@@ -718,13 +735,13 @@ function presetSelect(key, track) {
   return sel;
 }
 
-function cycleButton(key, act, onClick) {
-  const tip = actionTip(act);
+function cycleButton(key, act, onClick, tip) {
+  const label = tip || actionTip(act);
   return h('button', {
     type: 'button',
     class: 'cycle',
-    dataset: { key, tip },
-    'aria-label': tip,
+    dataset: { key, tip: label },
+    'aria-label': label,
     onclick: onClick,
   }, actionEmoji(act));
 }
@@ -848,9 +865,10 @@ function renderPanels() {
     nodes.push(h('p', { class: 'empty' }, 'pick a file — the analysis lands here'));
   } else {
     let zebra = false;
-    const rowClass = () => {
-      const cls = zebra ? 'row alt' : 'row';
+    const rowClass = (action) => {
+      let cls = zebra ? 'row alt' : 'row';
       zebra = !zebra;
+      if (action) cls += ` act-${action}`;
       return cls;
     };
     const section = (title, rows) => {
@@ -945,15 +963,15 @@ function renderPanels() {
     if (videos.length > 0) {
       const rows = videos.map((s) => {
         const track = trackOf(s.index);
-        const cls = rowClass();
+        const cls = rowClass(track.action);
         const left = [
           roRow('Title', s.title),
           roRow('Codec', codecLabel(s)),
           roRow('Language', s.language),
         ];
         // The builder strips video metadata, so the right side never turns
-        // editable.
-        const right = [
+        // editable, and a skipped row hides it entirely.
+        const right = track.action === 'skip' ? [] : [
           roRow('Title', s.title),
           roRow('Codec', codecLabel(s)),
           roRow('Language', s.language),
@@ -976,7 +994,7 @@ function renderPanels() {
         const idx = s.index;
         const track = trackOf(idx);
         const act = track.action;
-        const cls = rowClass();
+        const cls = rowClass(act);
         const left = [
           roRow('Title', s.title),
           roRow('Codec', codecLabel(s)),
@@ -984,7 +1002,7 @@ function renderPanels() {
         ];
         const right = [];
         // Copy opens the metadata edits; Transcode additionally opens the
-        // codec picker; Skip leaves every component read-only.
+        // codec picker; Skip hides the right side entirely.
         if (act !== 'skip') {
           right.push(compRow('Title', textField({
             key: `ttl:a:${idx}`,
@@ -992,18 +1010,12 @@ function renderPanels() {
             placeholder: defaultAudioTitle(idx) || s.title || '',
             oninput: (v) => { track.track_title = v; schedulePreview(); },
           })));
-        } else {
-          right.push(roRow('Title', s.title));
-        }
-        if (act === 'transcode') {
-          right.push(compRow('Codec', presetSelect(`cod:a:${idx}`, track)));
-        } else {
-          right.push(roRow('Codec', codecLabel(s)));
-        }
-        if (act !== 'skip') {
+          if (act === 'transcode') {
+            right.push(compRow('Codec', presetSelect(`cod:a:${idx}`, track)));
+          } else {
+            right.push(roRow('Codec', codecLabel(s)));
+          }
           right.push(compRow('Language', langSelect(`lng:a:${idx}`, idx, s)));
-        } else {
-          right.push(roRow('Language', s.language));
         }
         const btn = cycleButton(`cyc:a:${idx}`, act, () => {
           track.action = nextAction('audio', track.action);
@@ -1019,6 +1031,7 @@ function renderPanels() {
 
     if (a.chapters.length > 0) {
       const chapterH2 = h('h2', { id: nextId('sec') }, 'CHAPTERS');
+      const chapterAct = choice.chapter_action === 'skip' ? 'skip' : 'copy';
       const copyBtn = h('button', {
         type: 'button',
         class: 'btn ghost small',
@@ -1028,7 +1041,7 @@ function renderPanels() {
           renderPanels();
           schedulePreview(0);
         },
-      }, 'Copy As-Is');
+      }, 'Copy Source');
       const defaultBtn = h('button', {
         type: 'button',
         class: 'btn ghost small',
@@ -1039,26 +1052,40 @@ function renderPanels() {
           schedulePreview(0);
         },
       }, 'Use Default');
-      const rows = a.chapters.map((c, i) => {
-        const choice = chapterOf(i);
+      const chapterTip = chapterAct === 'copy'
+        ? 'Copy — include chapters in the output'
+        : 'Skip — leave chapters out of the output';
+      const chapterBtn = cycleButton('cyc:chapters', chapterAct, () => {
+        choice.chapter_action = chapterAct === 'skip' ? 'copy' : 'skip';
+        renderPanels();
+        schedulePreview(0);
+      }, chapterTip);
+      const leftCols = [];
+      const rightCols = [];
+      for (let i = 0; i < a.chapters.length; i++) {
+        const c = a.chapters[i];
+        const chapter = chapterOf(i);
         const defaultTitle = `Chapter ${i + 1}`;
         const span = `${clock(c.start_ms)}-${clock(c.end_ms)}`;
-        const cls = rowClass();
-        const left = [roRow(span, c.title)];
-        const right = [compRow(span, textField({
-          key: `ttl:c:${i}`,
-          value: choice.title,
-          placeholder: defaultTitle,
-          oninput: (v) => {
-            choice.title = v;
-            schedulePreview();
-          },
-        }))];
-        return h('div', { class: cls }, cellsRow(left, null, right));
-      });
+        leftCols.push(roRow(span, c.title));
+        if (chapterAct !== 'skip') {
+          rightCols.push(compRow(span, textField({
+            key: `ttl:c:${i}`,
+            value: chapter.title,
+            placeholder: defaultTitle,
+            oninput: (v) => {
+              chapter.title = v;
+              schedulePreview();
+            },
+          })));
+        }
+      }
+      const chapterHead = chapterAct === 'skip'
+        ? [chapterH2]
+        : [chapterH2, copyBtn, defaultBtn];
       nodes.push(h('section', { class: 'section', 'aria-labelledby': chapterH2.id },
-        h('div', { class: 'section-head' }, chapterH2, copyBtn, defaultBtn),
-        rows));
+        h('div', { class: 'section-head' }, ...chapterHead),
+        h('div', { class: rowClass(chapterAct) }, cellsRow(leftCols, chapterBtn, rightCols))));
     }
 
     const subs = a.streams.filter((s) => s.kind === 'subtitle');
@@ -1069,7 +1096,7 @@ function renderPanels() {
         const idx = s.index;
         const track = trackOf(idx);
         const act = track.action;
-        const cls = rowClass();
+        const cls = rowClass(act);
         const left = [
           roRow('Title', s.title),
           roRow('Codec', codecLabel(s)),
@@ -1083,18 +1110,12 @@ function renderPanels() {
             placeholder: defaultSubtitleTitle(idx) || s.title || '',
             oninput: (v) => { track.track_title = v; schedulePreview(); },
           })));
-        } else {
-          right.push(roRow('Title', s.title));
-        }
-        // Subtitle Transcode targets SRT for MKV and mov_text for an MP4
-        // output path with no choice to make, so the codec stays a read-only
-        // box naming it.
-        const subTarget = isMp4Output(choice.output) ? 'mov_text' : 'SRT';
-        right.push(roRow('Codec', act === 'transcode' ? subTarget : codecLabel(s)));
-        if (act !== 'skip') {
+          // Subtitle Transcode targets SRT for MKV and mov_text for an MP4
+          // output path with no choice to make, so the codec stays a read-only
+          // box naming it.
+          const subTarget = isMp4Output(choice.output) ? 'mov_text' : 'SRT';
+          right.push(roRow('Codec', act === 'transcode' ? subTarget : codecLabel(s)));
           right.push(compRow('Language', langSelect(`lng:s:${idx}`, idx, s)));
-        } else {
-          right.push(roRow('Language', s.language));
         }
         const btn = cycleButton(`cyc:s:${idx}`, act, () => {
           track.action = nextAction('subtitle', track.action);
@@ -1109,15 +1130,25 @@ function renderPanels() {
         const name = srts[i];
         const skipped = choice.skip_srts.includes(name);
         const act = skipped ? 'skip' : 'copy';
-        const cls = rowClass();
+        const cls = rowClass(act);
         const btn = cycleButton(`cyc:srt:${i}`, act, () => toggleSrt(name));
         const srtTitle = defaultSrtTitle(name);
+        const right = act !== 'skip' ? [
+          compRow('Title', textField({
+            key: `ttl:srt:${i}`,
+            value: srtChoiceOf(name).title,
+            placeholder: srtTitle,
+            oninput: (v) => { srtChoiceOf(name).title = v; schedulePreview(); },
+          })),
+          roRow('Codec', 'SRT'),
+          roRow('Language', 'eng'),
+        ] : [];
         rows.push(h('div', { class: cls },
-          h('div', { class: 'band' }, `${name} · SRT`),
+          h('div', { class: 'band' }, `File '${name}' · SRT`),
           cellsRow(
             [roRow('Title', srtTitle), roRow('Codec', 'SRT'), roRow('Language', 'eng')],
             btn,
-            [roRow('Title', srtTitle), roRow('Codec', 'SRT'), roRow('Language', 'eng')])));
+            right)));
       }
       nodes.push(section('SUBTITLES', rows));
     }

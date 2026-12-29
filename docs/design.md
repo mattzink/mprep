@@ -117,7 +117,7 @@ English-or-undefined audio copy except pcm and flac (E-AC-3 at the 256k/768k
 bitrate rule), text subtitles to SRT, everything else skipped — with one
 deliberate default extension: FLAC audio transcodes to E-AC-3 under the same
 256k/768k rule as pcm. The user surface adds Copy/Transcode/Skip per stream
-with fixed audio presets (AAC 256k, Opus 192k, E-AC-3 640k); video stays
+with fixed audio presets (AAC 256k CBR, Opus 192k VBR, E-AC-3 640k CBR); video stays
 Copy/Skip-only by validation. An empty preset on an audio transcode selects
 the default E-AC-3 rule (256k for two channels or fewer, 768k otherwise),
 which is what the pcm and FLAC defaults produce. Transcoded audio titles
@@ -125,9 +125,10 @@ follow the output codec, so default FLAC/PCM tracks are titled `Dolby
 Digital+` while a manually copied FLAC track keeps `FLAC Lossless`.
 Subtitle titles default to `English`, `English (Forced)` or `English SDH`
 from disposition/title tags and the second-subtitle frame-count heuristic;
-external SRTs derive the same titles from their file names. Input languages
-of `und` or missing default to `eng`; other languages keep their own tag
-unless the user overrides the select.
+external SRTs derive the same titles from their file names unless the mapping
+overrides them per SRT (`srt_titles` entries keyed by the SRT name). Input
+languages of `und` or missing default to `eng`; other languages keep their
+own tag unless the user overrides the select.
 
 Index arithmetic follows output slots, quirks included: `-c:a:N`
 counts audio outputs, `-c:s:N` counts subtitle outputs, and
@@ -163,16 +164,16 @@ collapses. The layout is configurable at server startup with `--output-format FO
 substituted values never re-expand, and startup validation rejects empty
 formats, absolute/traversal paths, and unknown or unclosed placeholders.
 Validation rejects video transcode,
-unknown presets, unknown or duplicate stream indices, non-media streams that
-are not skipped, unsupported output extensions, illegal filename characters
+unknown chapter actions, unknown presets, unknown or duplicate stream indices,
+non-media streams that are not skipped, unsupported output extensions, illegal filename characters
 (`< > : " \ | ? *` and control characters) in user-typed output paths, and
 MP4 subtitle copies it cannot carry, each with a user-facing reason.
 
 `preview_command` runs the same builder over illustrative relative paths —
 the input file name as given, `temp_chapters.txt`, and the mapping's output
 path (its output override, or the input directory
-plus stem and `.mkv`) — with the chapter-count rule (any
-chapter set maps chapters). The server exposes it at `POST /api/command`,
+plus stem and `.mkv`) — with the chapter-count rule (any chapter set maps
+chapters) overridden by a `chapter_action` of `skip`, which maps `-1` instead. The server exposes it at `POST /api/command`,
 which takes the analysis the UI holds plus the current mapping and answers
 `{ ok, args, reason, output_error, output_exists, matched_output }`: a valid
 mapping yields the argv; a rejected mapping yields its reason as a normal 200
@@ -233,11 +234,13 @@ and forwards everything else to the API routes, so UI and API share one
 origin under the configured listen address.
 
 The analysis is shown as grouped sections — File, Title, Video, Audio,
-Chapters, Subtitles — and every stream is one row: a band across the split
-carrying the stream's common line — index, kind, geometry or channels,
-disposition flags — once, in accent ink, so neither side repeats it; a
-narrow middle column holding one action button; and a pair of component
-cells. Alternating rows wear a surface tint so the stack reads as rows.
+Chapters, Subtitles — and every stream is one row (the Chapters section is a
+single row holding all chapter entries): a band across the split
+carrying the stream's common line — a 1-based `Stream N` label, kind,
+geometry or channels, disposition flags — once, in yellow, so neither side
+repeats it; external SRT rows label their band `File 'name'`. A narrow
+middle column holds one action button, and a pair of component cells follows.
+Alternating rows wear a surface tint so the stack reads as rows.
 
 The first section is FILE. Its first component is Path: the left side is the
 input path text box with an attached button opening a dropdown of the media
@@ -273,15 +276,20 @@ edit the input file's metadata. The left mirror shows the input file's own
 metadata values (container tags — title, year, comment — parsed into the
 analysis for read-only display), while the right cell carries the editable
 fields seeded with the default values (the title to the file stem). The
-Comment field is a textarea so a synopsis stays readable and editable. The
-Chapters section lists every chapter as its own row keyed by its time span
-(the label on both sides, with no cross-row band): the left mirror shows the
-input's current chapter title and the right side is an editable Title field
-defaulting to `Chapter 1`, `Chapter 2`, …. A single shared pair of
-section-header buttons applies to all chapter rows — Copy As-Is (copies every
-left title into its right field) and Use Default (restores every `Chapter N`);
-the buttons are actions, not toggles, so neither stays highlighted after a
-click and right-side titles remain freely editable.
+Comment field is a textarea so a synopsis stays readable and editable. The Chapters section is one single row holding every chapter entry stacked on
+the left and right, keyed by time span (the label on both sides, with no
+cross-row band): the left mirror shows each input chapter title and the right
+side is an editable Title field defaulting to `Chapter 1`, `Chapter 2`, ….
+A single shared pair of section-header buttons applies to all chapter entries
+— Copy Source (copies every left title into its right field) and Use Default
+(restores every `Chapter N`); the buttons are actions, not toggles, so neither
+stays highlighted after a click and right-side titles remain freely editable.
+A Copy/Skip cycle button sits in the middle column and spans the row's full
+height like stream rows: Copy keeps chapter data in the output and Skip drops
+it (`chapter_action` becomes `-map_chapters -1`). The row takes the same
+copy/skip background tint as stream rows, and on Skip the right-side title
+fields and the Copy Source / Use Default header buttons disappear, leaving
+only the left title mirror and the middle button.
 
 The TITLE section header carries a **Look up** button. It is disabled unless
 the Path box names an existing media file that is actually loaded: an
@@ -315,24 +323,32 @@ opens the metadata edits — the track-title field (the mapping's
 `track_title` override, empty leaving the builder's computed title in place;
 the input placeholder shows the server-computed default — the audio codec
 title or the subtitle's `English` / `English SDH` name) and a language select
-— and Transcode additionally opens the codec select (Auto/AAC/Opus/E-AC-3,
-the empty preset the builder reads as the default E-AC-3 bitrate rule); Skip
-leaves every component read-only, because a skipped stream has nothing in the
-output to shape. Video rows never turn editable on the right: the builder
-strips video metadata. The language select offers a fixed common list, adding
+— and Transcode additionally opens the codec select whose options name codec,
+bitrate and rate mode (Auto / E-AC-3 256k/768k CBR, AAC 256k CBR, Opus 192k
+VBR, E-AC-3 640k CBR; the empty Auto preset is the default E-AC-3 bitrate
+rule); Skip
+removes the right-side components entirely (leaving only the left mirror and
+the middle cycle button), because a skipped stream has nothing in the output
+to shape. Video rows never turn editable on the right: the builder strips
+video metadata, and Skip hides that mirror too. The language select offers a fixed common list, adding
 the track's own language when it sits outside the list; `und`/missing input
 languages default to `eng`, and other languages keep their own tag unless the
 select overrides them. External SRTs sit in the Subtitles section as rows
-with the cycle button plus read-only Title, SRT codec and `eng` language
-boxes.
+whose yellow band reads `File 'name' · SRT`, with the cycle button and
+read-only Codec / `eng` Language boxes; on Copy the right Title box is
+editable (the derived title is its placeholder and the typed override is
+stored in the mapping's `srt_titles` keyed by name), while Skip removes the
+right-side boxes entirely.
 
 The middle button is a single click-cycler, not a segmented control: it walks
 the row's applicable actions — Copy → Transcode → Skip → Copy for audio and
 embedded subtitles, Copy ↔ Skip for video (validation never lets transcode)
 and for external SRT rows, which are Copy/Skip picks backed by the mapping's
 `skip_srts` (empty meaning every pick is included by default).
-The button wears an emoji (📋 / 🔁 / ⛔) so the column stays narrow, and a CSS
-hover chip names the action.
+The button wears a symbol (→ / 🔁 / ⛔) so the column stays narrow, spans the
+full height of the row's option cells, and a CSS hover chip names the action.
+The row's background is subtly tinted by action (green for copy, blue for
+transcode, red for skip) while keeping the alternating zebra contrast.
 
 While the initial media listing is in flight the panels show a spinning
 `Scanning media…` status (and the header status line says the same), so a
