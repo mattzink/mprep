@@ -5,7 +5,7 @@ This file provides guidance to agents when working in this repository.
 ## Stack
 
 Blood (pinned in [`mise.toml`](mise.toml); pre-alpha, no backward compatibility
-before 1.0). The goal is `mprep`, a localhost web service for media preparation: pick a
+before 1.0). The goal is `mprep`, a self-hosted web service for media preparation: pick a
 video from the service's media library, inspect its streams read-only, shape
 the output track mapping (copy / transcode / skip per stream, with baseline
 defaults), and click Convert to run ffmpeg. See

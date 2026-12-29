@@ -154,5 +154,7 @@ as they land.
   into a scratch directory, run `./mprep --root <media> --port <port>` from
   that directory, and check `/api/files` and `/ui/` answer. `--host 0.0.0.0`
   makes the listener visible on all IPv4 interfaces (`ss -ltnp` shows
-  `0.0.0.0:<port>`). The archived binary needs `ffmpeg`/`ffprobe` on `PATH`.
+  `0.0.0.0:<port>`). The archived binary needs `ffmpeg`/`ffprobe` on `PATH`;
+  release builds run on Ubuntu 22.04 and verify the highest `GLIBC_*` symbol
+  requirement stays at or below 2.35.
 

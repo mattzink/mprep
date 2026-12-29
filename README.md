@@ -1,6 +1,6 @@
 # mprep
 
-media prep — a localhost web service for preparing video files. Pick a video
+media prep — a self-hosted web service for preparing video files. Pick a video
 from the service's media library, inspect its streams, chapters and metadata
 read-only on the left, shape the output mapping on the right (per-stream copy /
 transcode / skip with baseline defaults), then click **Convert** to have the
@@ -64,9 +64,9 @@ when commits have landed since the last release tag, using the major.minor from
 `VERSION` and the next patch past the highest existing `v<base>.*` tag. The
 same build, test, fixtures and acceptance gate runs before packaging
 `mprep-linux-x64.tar.zst`; the archive holds the `mprep` binary, the `src/web`
-frontend, `README.md` and `LICENSE`. Unpack it, run from the extracted
-directory so the server finds `src/web`, and point it at a media library
-(`ffmpeg`/`ffprobe` must be on `PATH`):
+frontend, `README.md` and `LICENSE`. The Linux binary targets glibc 2.35+.
+Unpack it, run from the extracted directory so the server finds `src/web`, and
+point it at a media library (`ffmpeg`/`ffprobe` must be on `PATH`):
 
 ```sh
 tar --zstd -xf mprep-linux-x64.tar.zst -C mprep

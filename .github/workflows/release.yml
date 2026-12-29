@@ -64,7 +64,10 @@ jobs:
 
   linux:
     name: Build, Test, Package (Linux)
-    runs-on: ubuntu-latest
+    # Build on the older LTS runner so the binary's GLIBC symbol floor stays
+    # compatible with current Debian stable; do not float this to
+    # ubuntu-latest.
+    runs-on: ubuntu-22.04
     needs: version
     if: needs.version.outputs.released == 'true'
     steps:
@@ -77,6 +80,16 @@ jobs:
 
       - run: mise run setup
       - run: mise run build
+
+      - name: Verify GLIBC compatibility
+        run: |
+          MAX=$(objdump -T dist/mprep | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -V | tail -1)
+          echo "highest required glibc symbol: ${MAX}"
+          if [ "$(printf '2.35\n%s\n' "$MAX" | sort -V | tail -1)" != "2.35" ]; then
+            echo "::error::mprep requires GLIBC_${MAX}, newer than the 2.35 compatibility target" >&2
+            exit 1
+          fi
+
       - run: mise run test
       - run: mise run fixtures
       - run: mise run acceptance
@@ -136,11 +149,11 @@ jobs:
             RANGE="${GITHUB_SHA}"
           fi
           {
-            echo "mprep \`${VERSION}\` — localhost web service for video remuxing."
+            echo "mprep \`${VERSION}\` — self-hosted web service for video remuxing."
             echo
             echo "**Archive:**"
             echo
-            echo "- \`mprep-linux-x64.tar.zst\` (Linux x64; needs \`ffmpeg\`/\`ffprobe\` on PATH)"
+            echo "- \`mprep-linux-x64.tar.zst\` (Linux x64; glibc 2.35+, needs \`ffmpeg\`/\`ffprobe\` on PATH)"
             echo
             echo '```bash'
             echo "curl -fsSLO \"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/mprep-linux-x64.tar.zst\""

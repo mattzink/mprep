@@ -11,7 +11,8 @@ on:
 jobs:
   linux:
     name: Build, Test, Acceptance
-    runs-on: ubuntu-latest
+    # Match the release build runner so tests cover the same GLIBC baseline.
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
