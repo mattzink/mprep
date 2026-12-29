@@ -340,6 +340,7 @@ select.field {
 }
 
 .file-option {
+  flex: 0 0 auto;
   padding: 6px 8px;
   border: 0;
   border-radius: 6px;
@@ -347,6 +348,7 @@ select.field {
   color: var(--text);
   font: inherit;
   font-size: 13px;
+  line-height: 1.4;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -365,6 +367,7 @@ select.field {
 }
 
 .file-empty {
+  flex: 0 0 auto;
   padding: 6px 8px;
   color: var(--muted);
   font-size: 13px;

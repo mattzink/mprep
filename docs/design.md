@@ -18,9 +18,9 @@ server-side.
   bounded queue, cancel, captured logs) and a keyless Wikipedia title lookup.
   Process execution goes through `std.sys.command` / `std.sys.Process` and
   `std.sys.spawn_io`, capturing output and reaping children without traps.
-- The **frontend** (`src/web`) is plain HTML, CSS and vanilla JavaScript — one
+- The **frontend** (`web`) is plain HTML, CSS and vanilla JavaScript — one
   static page with one ES module, no framework, no npm and no build step. The
-  server's static layer serves it at `/ui/` directly from the source tree.
+  server's static layer serves it at `/` and the root asset paths directly from the source tree.
 - The **mapping core** (`src/mapping`) is pure Blood. It carries the typed
   analysis shapes and parsers, the directory-level picks, the default mapping
   and the command builder — validation, argv generation with the output-index
@@ -73,7 +73,7 @@ requests. `.github/workflows/release.yml` runs on a daily schedule and manual
 dispatch: a run with no commits since the last release tag stops before any
 build work; otherwise the version is the `VERSION` major.minor plus one past
 the highest `v<base>.*` tag, the same gate runs, and `mise run archive`
-packages `dist/mprep-linux-x64.tar.zst` (the `mprep` binary, `src/web`,
+packages `dist/mprep-linux-x64.tar.zst` (the `mprep` binary, `web`,
 `README.md` and `LICENSE`). The release job publishes that archive on the
 GitHub release tagged `v<version>`. The archived service binds loopback by
 default (`--host` exposes it externally) and needs `ffmpeg`/`ffprobe` on
@@ -216,8 +216,8 @@ overrides the default 8080 port (used by the acceptance harness), and
 
 ## GUI
 
-The frontend is `src/web/index.html`, `src/web/styles.css` and
-`src/web/app.js`. The server's static layer answers `/ui/*` from `src/web`
+The frontend is `web/index.html`, `web/styles.css` and
+`web/app.js`. The server's static layer answers `/` and the root assets (`/index.html`, `/styles.css`, `/app.js`) from `web`
 and forwards everything else to the API routes, so UI and API share one
 origin under the configured listen address.
 
@@ -347,7 +347,8 @@ output-exists warning reflects the newly written file.
   chapter file, queued job.
 - `GET /api/jobs/{id}` — `{ id, state, output, argv, log, error, exit_code }`;
   `POST /api/jobs/{id}/cancel` — cancels a queued/running job.
-- `/ui/*` — the static frontend from `src/web` (index at `/ui/`), served by a
+- `/`, `/index.html`, `/styles.css`, `/app.js` — the static frontend from
+  `web`, served by a
   wrapping `http.App` layer that forwards every other path to the API app.
 
 The server binary takes all configuration from CLI options: `--root DIR`

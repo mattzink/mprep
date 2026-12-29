@@ -47,10 +47,10 @@ run = "node scripts/acceptance.mjs"
 description = "Package the built server and web UI into dist/mprep-linux-x64.tar.zst"
 run = """
 rm -rf tmp/archive-package
-mkdir -p tmp/archive-package/src/web
+mkdir -p tmp/archive-package/web
 cp dist/mprep tmp/archive-package/mprep
 chmod 755 tmp/archive-package/mprep
-cp src/web/index.html src/web/styles.css src/web/app.js tmp/archive-package/src/web/
+cp web/index.html web/styles.css web/app.js tmp/archive-package/web/
 cp README.md LICENSE tmp/archive-package/
 tar -C tmp/archive-package -cf - . | zstd -q -19 -f -o dist/mprep-linux-x64.tar.zst
 rm -rf tmp/archive-package

@@ -179,7 +179,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
         }
         provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format), Media.Http.App, UiStatic } {
             let port = options.port
-            std.sys.Stdio.eprintln("mprep serving on http://${options.host}:${port}/ (UI at /ui/, root ${options.root})")
+            std.sys.Stdio.eprintln("mprep serving on http://${options.host}:${port}/ (UI at /, root ${options.root})")
             // The reactor tick advances the conversion job runner every 50 ms.
             http.serve_with(port, http.ServeOptions { addr: options.host_addr, tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
                 Jobs.tick()

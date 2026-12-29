@@ -1,12 +1,12 @@
-/// The static UI mount: a wrapping `http.App` layer that answers `/ui/*` from
-/// the plain HTML/CSS/JS frontend in `src/web` and forwards everything else —
-/// routes, matching and unmatched outcomes — to the inner (derived) app.
-/// Dispatch always runs `handle` after matching, so the wrapper sees unmatched
-/// `/ui/*` requests and serves them itself instead of falling through to the
-/// router's 404.
+/// The static UI mount: a wrapping `http.App` layer that answers `/` and the
+/// frontend's root assets (`/index.html`, `/styles.css`, `/app.js`) from
+/// `web` and forwards everything else — routes, matching and unmatched
+/// outcomes — to the inner (derived) app. Dispatch always runs `handle` after
+/// matching, so the wrapper sees those requests and serves them itself
+/// instead of falling through to the router's 404.
 namespace server
 
-const UI_ROOT: str = "src/web"
+const UI_ROOT: str = "web"
 
 layer UiStatic: http.App needs { http.App, std.sys.Fs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -17,11 +17,8 @@ layer UiStatic: http.App needs { http.App, std.sys.Fs } {
         let path = try { std.text.from_utf8_slice(req.path())? } catch {
             std.Malformed { .. } => return http.Response.status(404u16)
         }
-        if path.starts_with("/ui/") {
-            return http.serve_file(std.path.OsPath.from_str(UI_ROOT), path[4..path.len()], req, http.FileOptions {})
-        }
-        if path == "/ui" {
-            return http.serve_file(std.path.OsPath.from_str(UI_ROOT), "/", req, http.FileOptions {})
+        if path == "/" || path == "/index.html" || path == "/styles.css" || path == "/app.js" {
+            return http.serve_file(std.path.OsPath.from_str(UI_ROOT), path, req, http.FileOptions {})
         }
         http.App.handle(mut req)
     }

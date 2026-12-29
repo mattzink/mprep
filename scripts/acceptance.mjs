@@ -116,7 +116,18 @@ try {
 
   const files = await get('/api/files')
   check(files.includes('movie.mkv') && files.includes('movie.mp4'), 'files listing has both fixtures')
-  info('files listing')
+  const rootPage = await fetch(`${base}/`)
+  const rootHtml = await rootPage.text()
+  check(rootPage.status === 200 && rootHtml.includes('/app.js'), 'root URL serves the UI')
+  for (const asset of ['/styles.css', '/app.js']) {
+    const res = await fetch(base + asset)
+    check(res.status === 200, `${asset} is served`)
+  }
+  for (const old of ['/ui', '/ui/']) {
+    const oldUi = await fetch(base + old)
+    check(oldUi.status === 404, `${old} route is removed`)
+  }
+  info('files listing and UI routes')
 
   // 1. Default write of movie.mkv: a real conversion through the job runner.
   const analysis = await post('/api/analysis', { file: 'movie.mkv' })

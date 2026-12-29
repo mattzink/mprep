@@ -13,7 +13,7 @@ npm, no build step. All tooling is managed by [mise](https://mise.jdx.dev).
 
 ## Status
 
-The plain HTML frontend serves at `/ui/` — a FILE section
+The plain HTML frontend serves at `/` — a FILE section
 first (input path with a media-file dropdown picker and an editable output
 path whose `.mkv`/`.mp4` extension selects the container), then the input analysis grouped
 into Title / Video / Audio / Chapters / Subtitles sections, every stream one
@@ -48,7 +48,7 @@ mise trust && mise install && mise run setup
 mise run build && mise run test
 mise run fixtures       # regenerate synthetic media under tmp/fixtures
 mise run acceptance     # write-path acceptance harness (scratch fixtures, free port)
-mise run serve          # http://127.0.0.1:8080 (UI at /ui/); media root: cwd unless --root
+mise run serve          # http://127.0.0.1:8080/ (UI at /); media root: cwd unless --root
 ```
 
 The service binds to loopback (`127.0.0.1`) by default. Pass `--host 0.0.0.0`
@@ -63,9 +63,9 @@ A daily scheduled workflow (also runnable manually) publishes a GitHub release
 when commits have landed since the last release tag, using the major.minor from
 `VERSION` and the next patch past the highest existing `v<base>.*` tag. The
 same build, test, fixtures and acceptance gate runs before packaging
-`mprep-linux-x64.tar.zst`; the archive holds the `mprep` binary, the `src/web`
+`mprep-linux-x64.tar.zst`; the archive holds the `mprep` binary, the `web`
 frontend, `README.md` and `LICENSE`. The Linux binary targets glibc 2.35+.
-Unpack it, run from the extracted directory so the server finds `src/web`, and
+Unpack it, run from the extracted directory so the server finds `web`, and
 point it at a media library (`ffmpeg`/`ffprobe` must be on `PATH`):
 
 ```sh
@@ -102,7 +102,7 @@ The server binary takes its configuration from CLI options only. Run `mprep
 
 - `src/server` — the native Blood service (HTTP API, command preview, probe, job runner)
 - `src/mapping` — pure Blood package: analysis types and parsers, defaults, command builder
-- `src/web` — the plain HTML/CSS/JS frontend (`index.html`, `styles.css`, `app.js`)
+- `web` — the plain HTML/CSS/JS frontend (`index.html`, `styles.css`, `app.js`)
 - `docs/` — design triad (`design.md`, `futures.md`, `testing.md`); machine-local
   facts live in the git-ignored `docs/local.md`
 - `scripts/` — fixture generator and acceptance harness

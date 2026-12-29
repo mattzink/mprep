@@ -20,8 +20,8 @@ anything and keep them current as work progresses.
   generation. The server exposes it to the frontend (`/api/analysis` carries
   the default mapping, `/api/command` builds the preview argv) so the UI
   preview and the Write path cannot drift.
-- `src/web` — the plain HTML/CSS/JS frontend (`index.html`, `styles.css`,
-  `app.js`), served directly at `/ui/` by the server's static layer; no npm,
+- `web` — the plain HTML/CSS/JS frontend (`index.html`, `styles.css`,
+  `app.js`), served directly at `/` and the root asset paths by the server's static layer; no npm,
   no build step.
 
 Toolchain is managed by `mise.toml`: Blood pinned through
@@ -42,14 +42,14 @@ copy in this repo would go stale silently.
 
 - **First-time setup**: `mise trust && mise install && mise run setup`.
 - Build: `mise run build`. Test: `mise run test`. Serve: `mise run serve`
-  (http://127.0.0.1:8080, UI at `/ui/`). Full gate:
+  (http://127.0.0.1:8080/, UI at `/`). Full gate:
   `mise run build && mise run test`.
 - Inner loop: `blood test` (selected tests plus what they reach). Finish gate
   once at the end: `blood check` + `blood lint`.
 - Fixtures: `mise run fixtures` regenerates `tmp/fixtures` before the harnesses on a fresh checkout or CI.
 - Write-path acceptance: `mise run acceptance` after `mise run build` (and fixtures; boots the built server against a scratch fixture copy on a free port).
 - Release archive: `mise run archive` packages `dist/mprep-linux-x64.tar.zst` (needs `zstd`).
-- The frontend needs no build: edit `src/web` and reload the browser page.
+- The frontend needs no build: edit `web` and reload the browser page.
 
 ## Critical Patterns
 

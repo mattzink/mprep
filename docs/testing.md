@@ -34,7 +34,7 @@ as they land.
 
 ## Frontend verification
 
-- No build step: the server serves `src/web` directly at `/ui/`, so a
+- No build step: the server serves `web` directly at `/` and the root assets, so a
   frontend edit is visible after a browser reload.
 - Acceptance harness: `mise run acceptance` (`node scripts/acceptance.mjs`
   after `mise run build` and `mise run fixtures`) boots `dist/mprep` on a free loopback port against
@@ -48,7 +48,7 @@ as they land.
   tracks, title metadata, chapters). Rejected requests leave the server
   answering, and a missing input degrades the call.
 - Live browser check: `mise run serve -- --root tmp/fixtures`, open
-  `http://127.0.0.1:8080/ui/`, and drive it — the status line names the
+  `http://127.0.0.1:8080/`, and drive it — the status line names the
   selected file, the FILE section comes first: its left Path box shows the
   input path and its attached button opens a dropdown of the media files
   recursively under the root, most recently modified first (picking one
@@ -149,10 +149,10 @@ as they land.
 ## Release archive
 
 - `mise run archive` packages `dist/mprep-linux-x64.tar.zst` from the built
-  `dist/mprep`: `tar --zstd -tf` lists `mprep`, `src/web/index.html`,
-  `src/web/styles.css`, `src/web/app.js`, `README.md` and `LICENSE`. Unpack it
+  `dist/mprep`: `tar --zstd -tf` lists `mprep`, `web/index.html`,
+  `web/styles.css`, `web/app.js`, `README.md` and `LICENSE`. Unpack it
   into a scratch directory, run `./mprep --root <media> --port <port>` from
-  that directory, and check `/api/files` and `/ui/` answer. `--host 0.0.0.0`
+  that directory, and check `/api/files`, `/`, and `/ui/` returns 404. `--host 0.0.0.0`
   makes the listener visible on all IPv4 interfaces (`ss -ltnp` shows
   `0.0.0.0:<port>`). The archived binary needs `ffmpeg`/`ffprobe` on `PATH`;
   release builds run on Ubuntu 22.04 and verify the highest `GLIBC_*` symbol
