@@ -101,10 +101,12 @@ from the input's own directory.
 - **Chapter times are rescaled, not assumed**: containers rewrite the
   ffmetadata timebase on the way back in (Matroska emits 1/1000000000), so
   the parser reads each chapter's `TIMEBASE=` line and converts to
-  milliseconds. The Write path passes the cleaned chapter file through
-  unchanged; its re-injection forces the ffmetadata format explicitly,
-  because extension probing of plain-text chapter files is unreliable in
-  current ffmpeg.
+  milliseconds. The Write path rewrites each chapter's `title=` line from
+  the mapping's chapter choices via `apply_chapter_titles`, defaulting
+  missing/empty titles to `Chapter N` (1-based) while preserving structure and
+  timebase; its re-injection forces the ffmetadata format explicitly, because
+  extension probing of plain-text chapter files is unreliable in current
+  ffmpeg.
 
 ## Command builder
 
@@ -193,9 +195,10 @@ the output directory's entries plus the output paths reserved by queued and
 running jobs, so a collision becomes `movie-1.mkv`, `movie-2.mkv`, … The
 resolved argv is validated by the shared builder before any file is created
 (bad container/subtitle combinations are rejected with their reason and no
-job), the cleaned chapters are written to a job-unique temp file
-(`<output-stem>.temp_chapters.txt` beside the output — unique so queued jobs in
-one directory cannot clobber each other), and a job is enqueued. A rejected
+job), the cleaned chapters are rewritten with the mapping's chapter titles
+(defaulting to `Chapter 1`, `Chapter 2`, …) and written to a job-unique temp
+file (`<output-stem>.temp_chapters.txt` beside the output — unique so queued
+jobs in one directory cannot clobber each other), and a job is enqueued. A rejected
 write answers `{ ok: false, error }`; a queued one answers `{ ok, job, output,
 argv }` with the resolved output name and exact argv.
 
@@ -270,7 +273,15 @@ edit the input file's metadata. The left mirror shows the input file's own
 metadata values (container tags — title, year, comment — parsed into the
 analysis for read-only display), while the right cell carries the editable
 fields seeded with the default values (the title to the file stem). The
-Comment field is a textarea so a synopsis stays readable and editable.
+Comment field is a textarea so a synopsis stays readable and editable. The
+Chapters section lists every chapter as its own row keyed by its time span
+(the label on both sides, with no cross-row band): the left mirror shows the
+input's current chapter title and the right side is an editable Title field
+defaulting to `Chapter 1`, `Chapter 2`, …. A single shared pair of
+section-header buttons applies to all chapter rows — Copy As-Is (copies every
+left title into its right field) and Use Default (restores every `Chapter N`);
+the buttons are actions, not toggles, so neither stays highlighted after a
+click and right-side titles remain freely editable.
 
 The TITLE section header carries a **Look up** button. It is disabled unless
 the Path box names an existing media file that is actually loaded: an
@@ -323,7 +334,10 @@ and for external SRT rows, which are Copy/Skip picks backed by the mapping's
 The button wears an emoji (📋 / 🔁 / ⛔) so the column stays narrow, and a CSS
 hover chip names the action.
 
-The panel region is the page's only scroll container (native scrollbar), so
+While the initial media listing is in flight the panels show a spinning
+`Scanning media…` status (and the header status line says the same), so a
+large library never looks hung before the file dropdown is populated. The
+panel region is the page's only scroll container (native scrollbar), so
 the footer stays fixed and the sections scroll inside the page-sized panel
 frame. The built command no longer sits in the flow: the footer's Show config
 button reveals a bordered drawer holding a readonly `<textarea>` and flips to

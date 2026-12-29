@@ -490,6 +490,40 @@ test "the audio title table covers every codec branch" {
     assert argv.contains("title=AAC")
 }
 
+test "chapter title choices rewrite metadata and default to Chapter N" {
+    let clean = ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\n"
+    let a = Analysis {
+        streams: []
+        format: "matroska,webm"
+        duration_ms: 2000
+        file: "movie.mkv"
+        chapters: [
+            Chapter { title: "Intro", start_ms: 0, end_ms: 1000 },
+            Chapter { title: "End", start_ms: 1000, end_ms: 2000 },
+        ]
+        external_srt: []
+    }
+    let choice = default_mapping(a)
+    assert choice.chapters.len() == 2
+    assert choice.chapters[0].title == "Chapter 1"
+    assert choice.chapters[1].title == "Chapter 2"
+    let defaults = apply_chapter_titles(clean, choice)
+    assert defaults.contains("title=Chapter 1")
+    assert defaults.contains("title=Chapter 2")
+    assert !defaults.contains("title=Intro")
+
+    choice.chapters[0].title = "Intro"
+    choice.chapters[1].title = "Custom End"
+    let custom = apply_chapter_titles(clean, choice)
+    assert custom.contains("title=Intro")
+    assert custom.contains("title=Custom End")
+
+    choice.chapters[0].title = ""
+    let blanks = apply_chapter_titles(clean, choice)
+    assert blanks.contains("title=Chapter 1")
+    assert blanks.contains("title=Custom End")
+}
+
 test "chapter mapping follows the two-line rule" {
     let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
     let many = build_command(a, default_mapping(a), IN, CH, 3, OUT, [])?

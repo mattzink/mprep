@@ -13,6 +13,7 @@ const PRESETS = [
 ];
 const state = {
   files: [],
+  filesLoading: true,
   current: null,
   pendingPath: null,
   pathIssue: null,
@@ -165,6 +166,7 @@ function normalizeMapping(m) {
     year: m?.year ?? '',
     comment: m?.comment ?? '',
     skip_srts: Array.isArray(m?.skip_srts) ? m.skip_srts.slice() : [],
+    chapters: (m?.chapters ?? []).map((c) => ({ index: c.index, title: c.title ?? '' })),
     output: m?.output ?? '',
   };
   for (const t of m?.tracks ?? []) {
@@ -186,6 +188,16 @@ function trackOf(index) {
     state.mapping.tracks.push(t);
   }
   return t;
+}
+
+function chapterOf(index) {
+  let c = (state.mapping.chapters || []).find((x) => x.index === index);
+  if (!c) {
+    if (!state.mapping.chapters) state.mapping.chapters = [];
+    c = { index, title: `Chapter ${index + 1}` };
+    state.mapping.chapters.push(c);
+  }
+  return c;
 }
 
 function toggleSrt(name) {
@@ -828,7 +840,11 @@ function renderPanels() {
   const choice = state.mapping;
   const nodes = [];
 
-  if (!a || !choice) {
+  if (state.filesLoading) {
+    nodes.push(h('div', { class: 'scanning' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      h('span', {}, 'Scanning media…')));
+  } else if (!a || !choice) {
     nodes.push(h('p', { class: 'empty' }, 'pick a file — the analysis lands here'));
   } else {
     let zebra = false;
@@ -1002,9 +1018,47 @@ function renderPanels() {
     }
 
     if (a.chapters.length > 0) {
-      const rows = a.chapters.map((c) => h('div', { class: rowClass() },
-        h('div', { class: 'band' }, `${clock(c.start_ms)}-${clock(c.end_ms)} ${c.title}`)));
-      nodes.push(section('CHAPTERS', rows));
+      const chapterH2 = h('h2', { id: nextId('sec') }, 'CHAPTERS');
+      const copyBtn = h('button', {
+        type: 'button',
+        class: 'btn ghost small',
+        dataset: { key: 'chapter:copy-all' },
+        onclick: () => {
+          for (let i = 0; i < a.chapters.length; i++) chapterOf(i).title = a.chapters[i].title;
+          renderPanels();
+          schedulePreview(0);
+        },
+      }, 'Copy As-Is');
+      const defaultBtn = h('button', {
+        type: 'button',
+        class: 'btn ghost small',
+        dataset: { key: 'chapter:default-all' },
+        onclick: () => {
+          for (let i = 0; i < a.chapters.length; i++) chapterOf(i).title = `Chapter ${i + 1}`;
+          renderPanels();
+          schedulePreview(0);
+        },
+      }, 'Use Default');
+      const rows = a.chapters.map((c, i) => {
+        const choice = chapterOf(i);
+        const defaultTitle = `Chapter ${i + 1}`;
+        const span = `${clock(c.start_ms)}-${clock(c.end_ms)}`;
+        const cls = rowClass();
+        const left = [roRow(span, c.title)];
+        const right = [compRow(span, textField({
+          key: `ttl:c:${i}`,
+          value: choice.title,
+          placeholder: defaultTitle,
+          oninput: (v) => {
+            choice.title = v;
+            schedulePreview();
+          },
+        }))];
+        return h('div', { class: cls }, cellsRow(left, null, right));
+      });
+      nodes.push(h('section', { class: 'section', 'aria-labelledby': chapterH2.id },
+        h('div', { class: 'section-head' }, chapterH2, copyBtn, defaultBtn),
+        rows));
     }
 
     const subs = a.streams.filter((s) => s.kind === 'subtitle');
@@ -1170,14 +1224,20 @@ function wireStaticControls() {
 
 async function init() {
   wireStaticControls();
+  state.filesLoading = true;
+  setStatus('Scanning media…');
+  renderPanels();
   try {
     const res = await fetch('/api/files');
     if (!res.ok) throw new Error(`media listing failed (${res.status})`);
     state.files = await res.json();
   } catch (err) {
+    state.filesLoading = false;
     setStatus(err?.message ?? String(err), true);
+    renderPanels();
     return;
   }
+  state.filesLoading = false;
   if (state.files.length === 0) {
     setStatus('no media files');
     renderPanels();

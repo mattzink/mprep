@@ -276,14 +276,15 @@ layer Media.Live(root: str, output_format: str): Media needs { std.sys.Fs, std.s
         for i in 0..analysis.external_srt.len() {
             srts.push(std.path.join(source_dir, analysis.external_srt[i]))
         }
-        let chapter_lines = mapping.count_lines(clean)
+        let chapter_text = mapping.apply_chapter_titles(clean, choice)
+        let chapter_lines = mapping.count_lines(chapter_text)
         let built = try { mapping.build_command(analysis, choice, input_abs, chapter_abs, chapter_lines, final_abs, srts)? } catch {
             mapping.InvalidMapping { reason } => return write_error(reason)
         }
         try { std.sys.Fs.make_dir_all(out_parent_abs)? } catch {
             std.sys.IoError { .. } => return write_error("Could not create the output directory")
         }
-        try { std.sys.Fs.write(chapter_abs, std.bytes.of_str(clean))? } catch {
+        try { std.sys.Fs.write(chapter_abs, std.bytes.of_str(chapter_text))? } catch {
             std.sys.IoError { .. } => return write_error("Could not write the chapter file")
         }
         let job = Jobs.enqueue(JobSpec {

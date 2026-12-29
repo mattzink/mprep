@@ -42,6 +42,14 @@ pub struct SrtTitle {
     pub title: str
 }
 
+/// The output title for one chapter, addressed by its 0-based position in
+/// the analysis chapter list. Empty titles fall back to `Chapter N`.
+@derive(std.Json)
+pub struct ChapterChoice {
+    pub index: u64
+    pub title: str
+}
+
 /// The language tag the builder writes for a stream: the override when set,
 /// otherwise the track's own input language with `und`/missing mapped to
 /// `eng` by default.
@@ -69,6 +77,9 @@ pub struct UserMapping {
     /// External SRT paths the user excluded; everything else next to the
     /// input is included as SRT by default.
     pub skip_srts: Vec<str> = []
+    /// Per-chapter output titles; chapters without an entry (or with an empty
+    /// title) default to `Chapter N`, numbered from 1 in analysis order.
+    pub chapters: Vec<ChapterChoice> = []
     /// Output file path; its extension selects the container (`.mkv` or
     /// `.mp4`) and the subtitle transcode target. Empty means the input stem
     /// plus `.mkv` beside the input.
@@ -114,6 +125,10 @@ pub fn is_english_or_und(lang: str) -> bool {
 pub fn default_mapping(analysis: Analysis) -> UserMapping {
     let tracks: Vec<TrackChoice> = []
     let videos_seen = 0u64
+    let chapters: Vec<ChapterChoice> = []
+    for i in 0..analysis.chapters.len() {
+        chapters.push(ChapterChoice { index: i, title: "Chapter ${i + 1}" })
+    }
     for s in analysis.streams {
         let action = "skip"
         let preset = ""
@@ -133,7 +148,54 @@ pub fn default_mapping(analysis: Analysis) -> UserMapping {
             && (s.language.len() == 0 || s.language == "und") { "eng" } else { "" }
         tracks.push(TrackChoice { index: s.index, action: action, preset: preset, language: language })
     }
-    UserMapping { tracks: tracks, title: "", year: "", comment: "" }
+    UserMapping { tracks: tracks, title: "", year: "", comment: "", chapters: chapters }
+}
+
+/// The chosen output title for a chapter position, falling back to
+/// `Chapter N` when absent or blank.
+fn chapter_title_of(choice: UserMapping, index: u64) -> str {
+    for c in choice.chapters {
+        if c.index == index && c.title.len() > 0 {
+            return c.title.clone()
+        }
+    }
+    "Chapter ${index + 1}"
+}
+
+/// Rewrite the cleaned ffmetadata chapter text with the mapping's output
+/// titles. Structural lines and timebases stay intact; missing title lines are
+/// added before the next section and titles default to `Chapter N`.
+pub fn apply_chapter_titles(clean: str, choice: UserMapping) -> str {
+    let out: Vec<str> = []
+    let in_chapter = false
+    let wrote_title = false
+    let chapter_index = 0u64
+    let chapter_count = 0u64
+    for line in clean.lines() {
+        if line.starts_with("[") {
+            if in_chapter && !wrote_title {
+                out.push("title=${chapter_title_of(choice, chapter_index)}")
+            }
+            if line == "[CHAPTER]" {
+                in_chapter = true
+                chapter_index = chapter_count
+                chapter_count += 1
+            } else {
+                in_chapter = false
+            }
+            wrote_title = false
+            out.push(line.clone())
+        } else if in_chapter && line.starts_with("title=") {
+            out.push("title=${chapter_title_of(choice, chapter_index)}")
+            wrote_title = true
+        } else {
+            out.push(line.clone())
+        }
+    }
+    if in_chapter && !wrote_title {
+        out.push("title=${chapter_title_of(choice, chapter_index)}")
+    }
+    std.text.join(out, "\n")
 }
 
 /// The chosen (action, preset) for a stream index, or None when the mapping

@@ -157,8 +157,29 @@ try {
     check(subtitleStreams.map((s) => s.tags?.title).includes('English (Forced)'), 'forced SRT gets the forced title')
     check(outProbe.format.tags?.title === 'movie', 'global title metadata applied')
     check((outProbe.chapters ?? []).length === 2, 'chapters remapped into the output')
+    const chapterTitles = (outProbe.chapters ?? []).map((c) => c.tags?.title)
+    check(chapterTitles[0] === 'Chapter 1' && chapterTitles[1] === 'Chapter 2', `chapters use default titles, got ${chapterTitles.join(', ')}`)
   }
   info('default conversion, logs, ffprobe verification, cleanup')
+
+  // 1b. Custom chapter titles (for example Copy As-Is in the UI) are written
+  // into the chapter metadata instead of the Chapter N defaults.
+  const chapterMap = {
+    ...mapping,
+    output: 'movie-chapters.mkv',
+    chapters: [
+      { index: 0, title: 'Intro' },
+      { index: 1, title: 'Custom Ending' },
+    ],
+  }
+  const chapterWrite = await post('/api/write', { file: 'movie.mkv', mapping: chapterMap })
+  check(chapterWrite.ok, `custom chapter write accepted (${chapterWrite.error})`)
+  const chapterJob = await waitJob(chapterWrite.job)
+  check(chapterJob.state === 'done', 'custom chapter job finished done')
+  const customProbe = probe(join(MEDIA, chapterWrite.output))
+  const customTitles = (customProbe?.chapters ?? []).map((c) => c.tags?.title)
+  check(customTitles[0] === 'Intro' && customTitles[1] === 'Custom Ending', `custom chapter titles written, got ${customTitles.join(', ')}`)
+  info('custom chapter titles')
 
   // 2. A requested existing name gets a counter; nothing is overwritten.
   const clash = { ...mapping, output: 'movie.mkv' }

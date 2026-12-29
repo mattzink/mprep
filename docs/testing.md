@@ -30,8 +30,10 @@ as they land.
   existence resolution over an in-memory filesystem, directory picks, and the lookup
   match output naming (title/year folder, resolution, first mapped audio
   title, overrides and container extension), filename sanitization (smart
-  replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), and illegal
-  filename character validation are unit-tested over embedded fixture text.
+  replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), illegal
+  filename character validation, and chapter title rewriting (default
+  `Chapter N`, custom/Copy As-Is titles, missing title insertion) are
+  unit-tested over embedded fixture text.
 
 ## Frontend verification
 
@@ -47,11 +49,14 @@ as they land.
   removing its partial output, and temp chapter/log cleanup on every path;
   produced media is checked with ffprobe (copied video, mapped audio with its
   codec-based track title and `eng` language, subtitle tracks with their
-  English/forced/SDH titles, title metadata, chapters). Rejected requests leave the server
+  English/forced/SDH titles, title metadata, custom chapter titles, and
+  default `Chapter N` chapter titles). Rejected requests leave the server
   answering, and a missing input degrades the call.
 - Live browser check: `mise run serve -- --root tmp/fixtures`, open
-  `http://127.0.0.1:8080/`, and drive it — the status line names the
-  selected file, the FILE section comes first: its left Path box shows the
+  `http://127.0.0.1:8080/`, and drive it — a `Scanning media…` spinner shows
+  while the initial listing loads (visible on a large library or a delayed
+  `/api/files`), then the status line names the selected file, the FILE
+  section comes first: its left Path box shows the
   input path and its attached button opens a dropdown of the media files
   recursively under the root, most recently modified first (picking one
   loads its analysis; typing a path and pressing Enter does too; as you type,
@@ -80,7 +85,13 @@ as they land.
   state (Copy: track-title input whose placeholder shows the server-computed
   default like `AAC Stereo` / `English SDH`, and language select defaulting
   `und` to `eng`; Transcode: codec select too; Skip: read-only mirror; video
-  rows never editable), external SRT rows also show their derived Title, the Title
+  rows never editable), the Chapters section shows one row per chapter keyed
+  by its time span (no cross-row band), with the input title on the left and
+  an editable Title box on the right defaulting to `Chapter 1`, `Chapter 2`,
+  …, plus one shared Copy As-Is / Use Default button pair in the section
+  header that applies to all rows (plain action buttons that never stay
+  highlighted; custom typing remains allowed), external SRT rows
+  also show their derived Title, the Title
   section's Look up button is disabled (with a hover hint) while the Path box
   is invalid, edited-but-unloaded or loading, and otherwise either fills
   title/year/comment directly when one candidate matches (with the `(film)`

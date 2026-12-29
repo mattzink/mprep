@@ -28,7 +28,9 @@ when several films arise) and updates the output path to
 illegal filename characters, e.g. `:` → ` - `, while typed output names with
 illegal characters show a red error), with server-computed default audio and
 subtitle track titles shown as field placeholders and `und` languages
-defaulting to `eng` — and one emoji cycle button per
+defaulting to `eng`, and a Chapters editor with time-span-keyed rows,
+per-chapter output titles (defaulting to `Chapter N`) and shared Copy As-Is /
+Use Default header buttons — and one emoji cycle button per
 row in the middle column walking Copy / Transcode / Skip with a hover chip
 naming it (external SRTs are rows too). Over a natively scrolling panel region;
 the full built command — produced by the shared mapping package via the server
