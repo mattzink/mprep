@@ -1,6 +1,10 @@
 namespace server
 
 layer Media.Stub: Media {
+    fn links() -> Vec<NavLink> {
+        [NavLink { label: "Homepage", url: "http://home.test/" }]
+    }
+
     fn files() -> Vec<str> fails { std.sys.IoError } { ["movie.mkv", "sub/clip.mp4"] }
 
     fn analysis(req: AnalysisRequest) -> AnalysisReply fails { std.NotFound } {
@@ -134,6 +138,32 @@ test "output existence check resolves paths under the media root" {
     }
 }
 
+test "links route returns configured UI links" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let got = api.links()?
+        assert got.len() == 1
+        assert got[0].label == "Homepage"
+        assert got[0].url == "http://home.test/"
+    }
+}
+
+test "startup sweep removes stale conversion temp files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/sub")?
+        std.sys.Fs.write("/media/movie.mkv", [1u8])?
+        std.sys.Fs.write("/media/old.temp_chapters.txt", [1u8])?
+        std.sys.Fs.write("/media/sub/clip.temp_chapters.txt.log", [1u8])?
+        std.sys.Fs.write("/media/keep.log", [1u8])?
+        let removed = sweep_stale_temp_files("/media")?
+        assert removed == 2u64
+        assert !std.sys.Fs.exists("/media/old.temp_chapters.txt")?
+        assert !std.sys.Fs.exists("/media/sub/clip.temp_chapters.txt.log")?
+        assert std.sys.Fs.exists("/media/movie.mkv")?
+        assert std.sys.Fs.exists("/media/keep.log")?
+    }
+}
+
 test "files route lists media" {
     provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
         let api = Media.Http.Client { base: "http://local" }
@@ -247,6 +277,7 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     assert defaults.host_addr == 2130706433u32
     assert defaults.port == 8080u16
     assert defaults.output_format == ""
+    assert defaults.links.len() == 0
     assert !defaults.help
 
     let root_port = parse_cli(["--root", "/srv/media", "--port", "9000"])?
@@ -276,6 +307,19 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     let eq = parse_cli(["--output-format=Custom/<Title>.<Ext>"])?
     assert eq.output_format == "Custom/<Title>.<Ext>"
 
+    let linked = parse_cli(["--links", "Homepage:http://home.com:8080/hi,Search:https://google.com"])?
+    assert linked.links.len() == 2
+    assert linked.links[0].label == "Homepage"
+    assert linked.links[0].url == "http://home.com:8080/hi"
+    assert linked.links[1].label == "Search"
+    assert linked.links[1].url == "https://google.com"
+    let linked_eq = parse_cli(["--links=Docs: https://example.com/docs , Status : http://status.test/"])?
+    assert linked_eq.links.len() == 2
+    assert linked_eq.links[0].label == "Docs"
+    assert linked_eq.links[0].url == "https://example.com/docs"
+    assert linked_eq.links[1].label == "Status"
+    assert linked_eq.links[1].url == "http://status.test/"
+
     let help = parse_cli(["--help"])?
     assert help.help
 
@@ -301,6 +345,20 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     assert unknown == "err"
     let bad_placeholder = try { parse_cli(["--output-format", "<Title>/<Nope>.<Ext>"])?; "ok" } catch { CliError { .. } => "err" }
     assert bad_placeholder == "err"
+    let missing_links = try { parse_cli(["--links"])?; "ok" } catch { CliError { .. } => "err" }
+    assert missing_links == "err"
+    let empty_links = try { parse_cli(["--links="])?; "ok" } catch { CliError { .. } => "err" }
+    assert empty_links == "err"
+    let malformed_link = try { parse_cli(["--links", "Homepage"])?; "ok" } catch { CliError { .. } => "err" }
+    assert malformed_link == "err"
+    let unlabeled_link = try { parse_cli(["--links", ":http://home.test/"])?; "ok" } catch { CliError { .. } => "err" }
+    assert unlabeled_link == "err"
+    let urlless_link = try { parse_cli(["--links", "Homepage:"])?; "ok" } catch { CliError { .. } => "err" }
+    assert urlless_link == "err"
+    let bad_scheme = try { parse_cli(["--links", "Bad:javascript:alert(1)"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_scheme == "err"
+    let trailing_comma = try { parse_cli(["--links", "Homepage:http://home.test/,"])?; "ok" } catch { CliError { .. } => "err" }
+    assert trailing_comma == "err"
 }
 
 test "lookup route returns matches from the layer" {

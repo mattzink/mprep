@@ -59,6 +59,29 @@ body {
   color: var(--accent);
 }
 
+.top-links {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.top-links[hidden] {
+  display: none;
+}
+
+.top-links a {
+  color: var(--focus);
+  text-decoration: none;
+}
+
+.top-links a:hover {
+  text-decoration: underline;
+}
+
 .panels {
   flex: 1;
   min-height: 0;

@@ -3,7 +3,10 @@
 /// the server's reactor tick starts the next job, forwards ffmpeg's merged
 /// output from a temp log file into the job record, reaps the process, and
 /// cleans the temp chapter and log files on every exit path (done, failed or
-/// cancelled) so the service never leaks them.
+/// cancelled) so the service never leaks them. Lifecycle transitions and
+/// ffmpeg output are mirrored to stderr so a service manager's journal holds
+/// the operational log as well as the UI's job history. Shutdown cancels
+/// queued and active jobs and reaps/cleans the active one before returning.
 namespace server
 
 pub struct JobSpec {
@@ -40,6 +43,10 @@ service Jobs {
     /// Advances the runner: starts the next queued job and monitors the
     /// active one. Called once per server reactor tick.
     fn tick() -> ()
+    /// Cancels every queued and active job, waits for the active ffmpeg to
+    /// exit, and lets the normal cleanup remove its temp files and partial
+    /// output. Called after the HTTP server stops during graceful shutdown.
+    fn shutdown() -> ()
 }
 
 struct JobRecord {
@@ -54,6 +61,7 @@ struct JobRecord {
     output_path: str
     pid: i32
     cancel_requested: bool
+    logged_bytes: u64
 }
 
 struct JobState {
@@ -77,6 +85,65 @@ priv fn signal_term(pid: i32) needs { std.sys.ProcSys } {
         std.os.Errno { .. } => false
     }
     let _ = signalled
+}
+
+priv fn signal_kill(pid: i32) needs { std.sys.ProcSys } {
+    let signalled = try { std.sys.ProcSys.send_signal(-pid, std.sys.SIGKILL)?; true } catch {
+        std.os.Errno { .. } => false
+    }
+    let _ = signalled
+}
+
+priv fn last_mark(text: str, mark: str) -> Option<u64> {
+    try {
+        let at = std.text.rfind(text, mark)?
+        Option.Some(at)
+    } catch {
+        std.NotFound { .. } => Option.None,
+    }
+}
+
+/// Mirror newly completed ffmpeg log lines to stderr with a job prefix. The
+/// `from` offset advances only past complete lines until `final` flushes the
+/// trailing partial line, so journal lines never duplicate or split UTF-8.
+priv fn forward_log(id: u64, text: str, from: u64, final: bool) -> u64 needs { std.sys.Stdio } {
+    if from >= text.len() {
+        return from
+    }
+    let start = if text.is_char_boundary(from) { from } else { 0u64 }
+    let end = start
+    if last_mark(text, "\n") is .Some(at) && at >= start {
+        end = at + 1
+    }
+    if last_mark(text, "\r") is .Some(at) && at >= start && at + 1 > end {
+        end = at + 1
+    }
+    let limit = if final { text.len() } else { end }
+    if limit <= start {
+        return start
+    }
+    let raw = text[start..limit].clone()
+    let normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    for line in std.text.lines(normalized) {
+        if line.len() > 0 {
+            std.sys.Stdio.eprintln("mprep: job ${id} ffmpeg: ${line}")
+        }
+    }
+    limit
+}
+
+priv fn log_job(id: u64, message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("mprep: job ${id} ${message}")
+}
+
+priv fn log_terminal(id: u64, state: str, output: str, error: str) needs { std.sys.Stdio } {
+    if state == "done" {
+        std.sys.Stdio.eprintln("mprep: job ${id} done: ${output}")
+    } else if state == "cancelled" {
+        std.sys.Stdio.eprintln("mprep: job ${id} cancelled: ${output}")
+    } else {
+        std.sys.Stdio.eprintln("mprep: job ${id} failed: ${error} (${output})")
+    }
 }
 
 priv fn remove_quiet(path: str) needs { std.sys.Fs } {
@@ -154,7 +221,146 @@ priv fn reply_for(st: JobState, id: u64) -> JobReply {
     }
 }
 
-layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
+priv fn cancel_locked(mut st: JobState, id: u64) -> JobReply needs { std.sys.ProcSys, std.sys.Fs, std.sys.Stdio } {
+    let found = state_index(st, id)
+    let .Some(idx) = found else {
+        return reply_for(st, id)
+    }
+    let now = st.records[idx].state.clone()
+    if now == "queued" {
+        st.records[idx].state = "cancelled"
+        st.records[idx].error = "Cancelled before starting"
+        let chapter = st.records[idx].chapter_path.clone()
+        remove_quiet(log_path_for(chapter))
+        remove_quiet(chapter)
+        let output = st.records[idx].output.clone()
+        log_terminal(id, "cancelled", output, "Cancelled before starting")
+    } else if now == "running" {
+        st.records[idx].cancel_requested = true
+        st.records[idx].state = "cancelling"
+        let pid = st.records[idx].pid
+        if pid > 0 {
+            signal_term(pid)
+        }
+        let output = st.records[idx].output.clone()
+        log_job(id, "cancelling: ${output}")
+    }
+    reply_for(st, id)
+}
+
+priv fn tick_locked(mut st: JobState) needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys, std.sys.Stdio } {
+        if st.active_id != 0 {
+            let id = st.active_id
+            let found = state_index(st, id)
+            if found is .Some(idx) {
+                let chapter = st.records[idx].chapter_path.clone()
+                let logp = log_path_for(chapter)
+                let live_log = read_log(logp)
+                st.records[idx].log = live_log.clone()
+                let sent = forward_log(id, live_log, st.records[idx].logged_bytes, false)
+                st.records[idx].logged_bytes = sent
+                let pid = st.records[idx].pid
+                let exit_opt = peek_exit(pid)
+                if exit_opt is .Some(exit) {
+                    let final_log = read_log(logp)
+                    st.records[idx].log = final_log.clone()
+                    let sent_final = forward_log(id, final_log, st.records[idx].logged_bytes, true)
+                    st.records[idx].logged_bytes = sent_final
+                    if st.records[idx].cancel_requested {
+                        st.records[idx].state = "cancelled"
+                        st.records[idx].error = "Cancelled"
+                    } else if exit is .Code { code } && code == 0u8 {
+                        st.records[idx].state = "done"
+                        st.records[idx].error = ""
+                        st.records[idx].exit_code = 0
+                    } else {
+                        st.records[idx].state = "failed"
+                        st.records[idx].exit_code = exit_code_of(exit)
+                        st.records[idx].error = exit_message(exit)
+                    }
+                    let state_now = st.records[idx].state.clone()
+                    let output_now = st.records[idx].output.clone()
+                    let error_now = st.records[idx].error.clone()
+                    if state_now != "done" {
+                        remove_quiet(st.records[idx].output_path.clone())
+                    }
+                    st.records[idx].pid = 0
+                    st.active_id = 0
+                    remove_quiet(logp)
+                    remove_quiet(chapter)
+                    log_terminal(id, state_now, output_now, error_now)
+                }
+            } else {
+                st.active_id = 0
+            }
+        }
+        if st.active_id == 0 {
+            let qidx = 0u64
+            let found = for i in 0..st.records.len() {
+                if st.records[i].state == "queued" {
+                    qidx = i
+                    break true
+                }
+            } else {
+                false
+            }
+            if found {
+                let id = st.records[qidx].id
+                let chapter = st.records[qidx].chapter_path.clone()
+                let output = st.records[qidx].output.clone()
+                let logp = log_path_for(chapter)
+                remove_quiet(logp)
+                let cmd = std.sys.command("ffmpeg")
+                for i in 0..st.records[qidx].argv.len() {
+                    cmd.args.push(st.records[qidx].argv[i].clone())
+                }
+                let options = std.sys.SpawnOptions {
+                    stdin: std.sys.StdinMode.Null
+                    stdout: std.sys.Stream.File { path: logp.clone() }
+                    stderr: std.sys.Stream.File { path: logp.clone() }
+                    own_group: true
+                    reset_sigpipe: true
+                    detached: true
+                }
+                let spawned: Option<std.sys.IoChild> = try {
+                    Option.Some(std.sys.spawn_io(cmd, options)?)
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        st.records[qidx].state = "failed"
+                        st.records[qidx].error = "Could not start ffmpeg: ${kind.message()}"
+                        st.records[qidx].exit_code = -1i64
+                        remove_quiet(logp)
+                        remove_quiet(chapter)
+                        log_job(id, "failed: ${st.records[qidx].error} (${output})")
+                        Option.None
+                    }
+                }
+                let .Some(child) = spawned else {
+                    return
+                }
+                match std.sys.IoChild.detach(move child) {
+                    std.Result.Ok { value: pid } => {
+                        st.records[qidx].pid = pid.to_i32()
+                        st.records[qidx].state = "running"
+                        st.active_id = id
+                        log_job(id, "started: ${output}")
+                    },
+                    std.Result.Err { error } => {
+                        let std.sys.IoDetachError { child: failed_child, error: _detach_error } = error
+                        std.sys.IoChild.abort(move failed_child)
+                        st.records[qidx].state = "failed"
+                        st.records[qidx].error = "Could not start ffmpeg"
+                        st.records[qidx].exit_code = -1i64
+                        remove_quiet(logp)
+                        remove_quiet(chapter)
+                        log_job(id, "failed: ${st.records[qidx].error} (${output})")
+                    },
+                }
+            }
+        }
+}
+
+layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys, std.sys.Stdio, std.sys.Clock } {
     let state: std.sync.Shared<std.sync.Mutex<JobState>> = std.sync.Shared.new_mutex(JobState {
         next_id: 1
         records: []
@@ -177,6 +383,7 @@ layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
                 output_path: spec.output_path.clone()
                 pid: 0
                 cancel_requested: false
+                logged_bytes: 0
             })
             id
         })
@@ -190,26 +397,7 @@ layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
 
     fn cancel(id: u64) -> JobReply {
         std.sync.Shared.with_mutex(state, |mut st: JobState| -> JobReply {
-            let found = state_index(st, id)
-            let .Some(idx) = found else {
-                return reply_for(st, id)
-            }
-            let now = st.records[idx].state.clone()
-            if now == "queued" {
-                st.records[idx].state = "cancelled"
-                st.records[idx].error = "Cancelled before starting"
-                let chapter = st.records[idx].chapter_path.clone()
-                remove_quiet(log_path_for(chapter))
-                remove_quiet(chapter)
-            } else if now == "running" {
-                st.records[idx].cancel_requested = true
-                st.records[idx].state = "cancelling"
-                let pid = st.records[idx].pid
-                if pid > 0 {
-                    signal_term(pid)
-                }
-            }
-            reply_for(st, id)
+            cancel_locked(mut st, id)
         })
     }
 
@@ -228,100 +416,55 @@ layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys } {
 
     fn tick() {
         std.sync.Shared.with_mutex(state, |mut st: JobState| {
-            if st.active_id != 0 {
-                let id = st.active_id
-                let found = state_index(st, id)
-                if found is .Some(idx) {
-                    let chapter = st.records[idx].chapter_path.clone()
-                    let logp = log_path_for(chapter)
-                    st.records[idx].log = read_log(logp)
-                    let pid = st.records[idx].pid
-                    let exit_opt = peek_exit(pid)
-                    if exit_opt is .Some(exit) {
-                        st.records[idx].log = read_log(logp)
-                        if st.records[idx].cancel_requested {
-                            st.records[idx].state = "cancelled"
-                            st.records[idx].error = "Cancelled"
-                        } else if exit is .Code { code } && code == 0u8 {
-                            st.records[idx].state = "done"
-                            st.records[idx].error = ""
-                            st.records[idx].exit_code = 0
-                        } else {
-                            st.records[idx].state = "failed"
-                            st.records[idx].exit_code = exit_code_of(exit)
-                            st.records[idx].error = exit_message(exit)
-                        }
-                        let state_now = st.records[idx].state
-                        if state_now != "done" {
-                            remove_quiet(st.records[idx].output_path)
-                        }
-                        st.records[idx].pid = 0
-                        st.active_id = 0
-                        remove_quiet(logp)
-                        remove_quiet(chapter)
-                    }
-                } else {
-                    st.active_id = 0
-                }
-            }
-            if st.active_id == 0 {
-                let qidx = 0u64
-                let found = for i in 0..st.records.len() {
-                    if st.records[i].state == "queued" {
-                        qidx = i
-                        break true
-                    }
-                } else {
-                    false
-                }
-                if found {
-                    let id = st.records[qidx].id
-                    let chapter = st.records[qidx].chapter_path.clone()
-                    let logp = log_path_for(chapter)
-                    remove_quiet(logp)
-                    let cmd = std.sys.command("ffmpeg")
-                    for i in 0..st.records[qidx].argv.len() {
-                        cmd.args.push(st.records[qidx].argv[i].clone())
-                    }
-                    let options = std.sys.SpawnOptions {
-                        stdin: std.sys.StdinMode.Null
-                        stdout: std.sys.Stream.File { path: logp.clone() }
-                        stderr: std.sys.Stream.File { path: logp.clone() }
-                        own_group: true
-                        reset_sigpipe: true
-                        detached: true
-                    }
-                    let spawned: Option<std.sys.IoChild> = try {
-                        Option.Some(std.sys.spawn_io(cmd, options)?)
-                    } catch {
-                        std.sys.IoError { kind, .. } => {
-                            st.records[qidx].state = "failed"
-                            st.records[qidx].error = "Could not start ffmpeg: ${kind.message()}"
-                            st.records[qidx].exit_code = -1i64
-                            remove_quiet(chapter)
-                            Option.None
-                        }
-                    }
-                    let .Some(child) = spawned else {
-                        return
-                    }
-                    match std.sys.IoChild.detach(move child) {
-                        std.Result.Ok { value: pid } => {
-                            st.records[qidx].pid = pid.to_i32()
-                            st.records[qidx].state = "running"
-                            st.active_id = id
-                        },
-                        std.Result.Err { error } => {
-                            let std.sys.IoDetachError { child: failed_child, error: _detach_error } = error
-                            std.sys.IoChild.abort(move failed_child)
-                            st.records[qidx].state = "failed"
-                            st.records[qidx].error = "Could not start ffmpeg"
-                            st.records[qidx].exit_code = -1i64
-                            remove_quiet(chapter)
-                        },
-                    }
-                }
-            }
+            tick_locked(mut st)
         })
+    }
+
+    fn shutdown() {
+        let ids: Vec<u64> = std.sync.Shared.with_mutex(state, |mut st: JobState| -> Vec<u64> {
+            let out: Vec<u64> = []
+            for i in 0..st.records.len() {
+                out.push(st.records[i].id)
+            }
+            out
+        })
+        for id in ids {
+            let _ = std.sync.Shared.with_mutex(state, |mut st: JobState| -> JobReply {
+                cancel_locked(mut st, id)
+            })
+        }
+        let started = std.sys.Clock.now()
+        let escalated = false
+        loop {
+            let active = std.sync.Shared.with_mutex(state, |mut st: JobState| -> bool {
+                st.active_id != 0
+            })
+            if !active {
+                break
+            }
+            let still = std.sync.Shared.with_mutex(state, |mut st: JobState| -> bool {
+                tick_locked(mut st)
+                st.active_id != 0
+            })
+            if !still {
+                break
+            }
+            if !escalated && std.sys.Clock.now() - started >= 5_000_000_000u64 {
+                let pid = std.sync.Shared.with_mutex(state, |mut st: JobState| -> i32 {
+                    if st.active_id != 0 {
+                        let found = state_index(st, st.active_id)
+                        if found is .Some(idx) {
+                            return st.records[idx].pid
+                        }
+                    }
+                    0
+                })
+                if pid > 0 {
+                    signal_kill(pid)
+                }
+                escalated = true
+            }
+            std.time.sleep(std.time.millis(10))
+        }
     }
 }

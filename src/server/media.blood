@@ -4,6 +4,12 @@
 namespace server
 
 @derive(std.Json)
+pub struct NavLink {
+    pub label: str
+    pub url: str
+}
+
+@derive(std.Json)
 pub struct AnalysisRequest {
     pub file: str
 }
@@ -68,6 +74,9 @@ pub struct WriteReply {
 
 @derive(http.Api)
 service Media {
+    @http.get(path: "/api/links")
+    fn links() -> Vec<NavLink>
+
     @http.get(path: "/api/files")
     fn files() -> Vec<str> fails { std.sys.IoError }
 
@@ -196,7 +205,11 @@ priv fn write_error(message: str) -> WriteReply {
     WriteReply { ok: false, error: message.clone(), job: 0, output: "", argv: [] }
 }
 
-layer Media.Live(root: str, output_format: str): Media needs { std.sys.Fs, std.sys.Process, http.Client, Jobs } {
+layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media needs { std.sys.Fs, std.sys.Process, http.Client, Jobs } {
+    fn links() -> Vec<NavLink> {
+        nav_links.clone()
+    }
+
     fn files() -> Vec<str> fails { std.sys.IoError } {
         list_media(root)?
     }

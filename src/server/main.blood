@@ -8,6 +8,7 @@ pub struct CliOptions {
     pub host_addr: u32
     pub port: u16
     pub output_format: str
+    pub links: Vec<NavLink>
     pub help: bool
 }
 
@@ -26,10 +27,13 @@ Options:
   --port PORT              Port, 1-65535 (default: 8080)
   --output-format FORMAT   Path format for lookup match selections
   --path-format FORMAT     Alias for --output-format
+  --links LIST             Comma-separated Label:URL links shown top-right
+                           in the web UI (http:// or https:// URLs)
   -h, --help               Show this help and exit
 
 Placeholders: <Title>, <Year>, <VRes>, <Audio>, <Ext>
 Default format: <Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>
+Example links: "Homepage:http://host:8080/hi,Search:https://google.com"
 """
 
 fn parse_host(raw: str) -> Option<u32> {
@@ -62,6 +66,36 @@ fn parse_host_arg(raw: str) -> (str, u32) fails { CliError } {
     (std.text.trim(raw).clone(), addr)
 }
 
+fn parse_links(raw: str) -> Vec<NavLink> fails { CliError } {
+    let text = std.text.trim(raw)
+    if text.len() == 0 {
+        fail CliError { message: "links must not be empty" }
+    }
+    let links: Vec<NavLink> = []
+    for entry in text.split(",") {
+        let part = std.text.trim(entry).clone()
+        if part.len() == 0 {
+            fail CliError { message: "links must be comma-separated Label:URL entries" }
+        }
+        let colon = try { part.find(":")? } catch {
+            std.NotFound { .. } => fail CliError { message: "link '${part}' must be Label:URL" },
+        }
+        let label = std.text.trim(part[0..colon]).clone()
+        let url = std.text.trim(part[colon + 1..part.len()]).clone()
+        if label.len() == 0 {
+            fail CliError { message: "link '${part}' needs a label before ':'" }
+        }
+        if url.len() == 0 {
+            fail CliError { message: "link '${part}' needs a URL after ':'" }
+        }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            fail CliError { message: "link URL '${url}' must start with http:// or https://" }
+        }
+        links.push(NavLink { label: label, url: url })
+    }
+    links
+}
+
 fn parse_port(raw: str) -> u16 fails { CliError } {
     let parsed = try { std.text.parse_u64(std.text.trim(raw))? } catch {
         std.Malformed { .. } => 0u64,
@@ -79,6 +113,7 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
     let host_addr = http.LOOPBACK
     let port = 8080u16
     let output_format = ""
+    let links: Vec<NavLink> = []
     let help = false
     let i = 0u64
     loop {
@@ -149,6 +184,15 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
                 fail CliError { message: "output format must not be empty" }
             }
             output_format = value
+        } else if arg == "--links" {
+            let .Some(value) = args.get_cloned(i) else {
+                fail CliError { message: "missing value for ${arg}" }
+            }
+            i += 1
+            links = parse_links(value)?
+        } else if arg.starts_with("--links=") {
+            let value = arg["--links=".len()..arg.len()].clone()
+            links = parse_links(value)?
         } else {
             fail CliError { message: "unknown option '${arg}'" }
         }
@@ -159,7 +203,7 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
             fail CliError { message: problem }
         }
     }
-    CliOptions { root: root, host: host, host_addr: host_addr, port: port, output_format: output_format, help: help }
+    CliOptions { root: root, host: host, host_addr: host_addr, port: port, output_format: output_format, links: links, help: help }
 }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
@@ -177,14 +221,29 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Process.exit(0u8)
             return
         }
-        provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format), Media.Http.App, UiStatic } {
+        provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format, options.links), Media.Http.App, UiStatic } {
             let port = options.port
+            let swept = try { sweep_stale_temp_files(options.root)? } catch {
+                std.sys.IoError { .. } => 0u64
+            }
+            if swept > 0 {
+                std.sys.Stdio.eprintln("mprep: cleaned ${swept} stale temp file(s)")
+            }
+            let listener = http.listen_on(options.host_addr, port)?
+            defer std.sys.Net.close_quiet(move listener)
+            let signals = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int])?
+            defer { std.sys.Signals.close(move signals) ?? () }
             std.sys.Stdio.eprintln("mprep serving on http://${options.host}:${port}/ (UI at /, root ${options.root})")
             // The reactor tick advances the conversion job runner every 50 ms.
-            http.serve_with(port, http.ServeOptions { addr: options.host_addr, tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
+            // SIGTERM/SIGINT drain HTTP connections, then shutdown cancels and
+            // cleans up any queued or active conversion before exiting.
+            http.serve_on_signals(listener, signals, http.ServeOptions { addr: options.host_addr, tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
                 Jobs.tick()
                 http.TickAction.Continue
             })?
+            std.sys.Stdio.eprintln("mprep stopping")
+            Jobs.shutdown()
+            std.sys.Stdio.eprintln("mprep stopped")
         }
     }
 }

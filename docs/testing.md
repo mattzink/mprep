@@ -19,9 +19,10 @@ as they land.
   `mise run archive` packages and publishes `mprep-linux-x64.tar.zst`.
 - The server package's HTTP behavior is covered through `http.Call.Loopback`
   (derived client straight into the layer, no sockets) against a stub layer —
-  the file list, the analysis reply with its default mapping, the
-  command endpoint for both a built preview and a rejected mapping, and the
-  lookup route; the lookup module's title/file cleaning (including dirty
+  the file list, the links reply, the analysis reply with its default mapping,
+  the command endpoint for both a built preview and a rejected mapping, and
+  the lookup route; the CLI parser accepts `--links` pairs and rejects
+  malformed or non-http(s) entries; the lookup module's title/file cleaning (including dirty
   embedded tags and the file-name query fallback), fuzzy ranking,
   disambiguator stripping, year and synopsis extraction and its live
   two-step Wikipedia fetch over a stub HTTP client are unit-tested; the mapping package's parsers, chapter
@@ -42,19 +43,27 @@ as they land.
 - Acceptance harness: `mise run acceptance` (`node scripts/acceptance.mjs`
   after `mise run build` and `mise run fixtures`) boots `dist/mprep` on a free loopback port against
   a scratch copy of `tmp/fixtures` under `tmp/acceptance/` and drives the
-  write path end to end: file listing and analysis, a default conversion
+  write path end to end: file listing and analysis, the configured `/api/links`
+  reply and top-links container in the served page, a default conversion
   through the job queue with ffmpeg log capture, counter-resolved output names
   (nothing overwritten), an invalid mapping rejected before any job, two
   queued writes producing distinct outputs, cancellation of an active job
-  removing its partial output, and temp chapter/log cleanup on every path;
-  produced media is checked with ffprobe (copied video, mapped audio with its
+  removing its partial output, temp chapter/log cleanup on every path, job
+  start/done/failed/cancelled summaries and mirrored `ffmpeg` lines on stderr,
+  startup sweep of stale temp files, and graceful `SIGTERM` shutdown of a
+  running fake-`ffmpeg` job (and of an idle server) exiting 0 after removing
+  the active job's temp files and partial output; produced media is checked
+  with ffprobe (copied video, mapped audio with its
   codec-based track title and `eng` language, subtitle tracks with their
   English/forced/SDH titles, a custom external-SRT title override, title
   metadata, custom chapter titles, default `Chapter N` chapter titles, and a
   chapter-skip output with no chapters). Rejected requests leave the server
   answering, and a missing input degrades the call.
-- Live browser check: `mise run serve -- --root tmp/fixtures`, open
-  `http://127.0.0.1:8080/`, and drive it — a `Scanning media…` spinner shows
+- Live browser check: `mise run serve -- --root tmp/fixtures --links
+  'Homepage:http://home.com:8080/hi,Search:https://google.com'`, open
+  `http://127.0.0.1:8080/`, and drive it — the header's top-right shows the
+  configured `Homepage` and `Search` links (opening in new tabs; without
+  `--links` the nav is hidden), a `Scanning media…` spinner shows
   while the initial listing loads (visible on a large library or a delayed
   `/api/files`), then the status line names the selected file, the FILE
   section comes first: its left Path box shows the
@@ -148,9 +157,12 @@ as they land.
   accepts `--root DIR`, `--host ADDR` (alias `--bind ADDR`; IPv4, default
   `127.0.0.1`), `--port PORT` (1-65535), `--output-format FORMAT`
   (alias `--path-format FORMAT`) with `<Title>`,
-  `<Year>`, `<VRes>`, `<Audio>` and `<Ext>` placeholders; `--help` exits 0,
-  bad options or placeholders exit 2, and a server started with a custom
-  format answers `/api/command` with `matched_output` in that shape. Posting
+  `<Year>`, `<VRes>`, `<Audio>` and `<Ext>` placeholders, and `--links
+  LIST` (`Label:URL` pairs); `--help` exits 0, bad options or placeholders
+  exit 2, and a server started with a custom format answers `/api/command`
+  with `matched_output` in that shape and one started with `--links
+  'Homepage:http://home.test:8080/hi,Search:https://google.test/'` answers
+  `/api/links` with those entries. Posting
   `{ title, file }` to `POST /api/lookup` searches Wikipedia for film
   candidates (for example `The.Matrix.1999.1080p.mkv` ranks The Matrix first
   with its 1999 year and intro synopsis); outside the network it answers

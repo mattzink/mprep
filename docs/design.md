@@ -13,7 +13,8 @@ server-side.
 
 - The **server** (`src/server`) is native Blood: a `pkg/http` service
   (`@derive(http.Api)`, layer + derived app, loopback bind by default via
-  `http.serve`, `--host` for an explicit IPv4 bind)
+  `http.listen_on`, `--host` for an explicit IPv4 bind, graceful
+  `SIGTERM`/`SIGINT` drain through `http.serve_on_signals`)
   plus a tick-driven conversion job runner (one ffmpeg job at a time, a
   bounded queue, cancel, captured logs) and a keyless Wikipedia title lookup.
   Process execution goes through `std.sys.command` / `std.sys.Process` and
@@ -204,16 +205,32 @@ write answers `{ ok: false, error }`; a queued one answers `{ ok, job, output,
 argv }` with the resolved output name and exact argv.
 
 The `Jobs` service holds the queue and records in a shared mutex; one job
-runs at a time. The server runs `http.serve_with` with a 50 ms tick; each tick
-advances the runner: starting the next queued job spawns `ffmpeg` detached
-with merged stdout/stderr redirected to a temp log file beside the chapter
-file, and monitoring the active job checks the exit status and copies the log
-file into the job record. Cancel sends `SIGTERM` to the job's process group
-and marks it `cancelling` until the runner reaps it as `cancelled`. Terminal
-states are `done` (exit 0), `failed` (non-zero exit or signal, with the exit
-code and an error message) and `cancelled`. Every terminal path removes the
-temp chapter file and log file; failed and cancelled jobs also remove any
-partial output file so nothing broken is left behind.
+runs at a time. The server opens a `SIGTERM`/`SIGINT` watcher and runs
+`http.serve_on_signals` with a 50 ms tick; each tick advances the runner:
+starting the next queued job spawns `ffmpeg` detached with merged
+stdout/stderr redirected to a temp log file beside the chapter file, and
+monitoring the active job checks the exit status and copies the log file into
+the job record. Newly completed log lines are also mirrored to stderr with a
+`mprep: job N ffmpeg:` prefix, and job start/done/failed/cancelled transitions
+print one summary line each, so `journalctl -u mprep` holds the operational
+log alongside the UI's job history. Cancel sends `SIGTERM` to the job's
+process group and marks it `cancelling` until the runner reaps it as
+`cancelled`. Terminal states are `done` (exit 0), `failed` (non-zero exit or
+signal, with the exit code and an error message) and `cancelled`. Every
+terminal path removes the temp chapter file and log file; failed and cancelled
+jobs also remove any partial output file so nothing broken is left behind.
+
+At startup the server sweeps stale `.temp_chapters.txt` and
+`.temp_chapters.txt.log` files under the media root (left by a crash or
+`SIGKILL`) and logs how many it removed; ordinary media and output files are
+never touched. On `SIGTERM` or `SIGINT`, the server drains in-flight HTTP
+connections (the 5-second `drain_ms` window), logs `mprep stopping`, then
+`Jobs.shutdown` cancels every queued and active job, waits for the active
+`ffmpeg` to exit
+(escalating to `SIGKILL` after five seconds), lets the normal cleanup remove
+its temp files and partial output, logs `mprep stopped`, and exits with status
+0. The unit therefore uses systemd `Type=exec` (the process stays in the
+foreground; the type only marks startup after a successful `exec`).
 
 `GET /api/jobs/{id}` returns `{ id, state, output, argv, log, error,
 exit_code }` (log as lines) and `POST /api/jobs/{id}/cancel` returns the
@@ -231,7 +248,10 @@ overrides the default 8080 port (used by the acceptance harness), and
 The frontend is `web/index.html`, `web/styles.css` and
 `web/app.js`. The server's static layer answers `/` and the root assets (`/index.html`, `/styles.css`, `/app.js`) from `web`
 and forwards everything else to the API routes, so UI and API share one
-origin under the configured listen address.
+origin under the configured listen address. The header's top-right carries
+optional external links from `--links`, fetched from `GET /api/links` and
+rendered as anchors opening in a new tab; startup validation restricts them to
+`http://`/`https://` URLs, and with no configured links the nav stays hidden.
 
 The analysis is shown as grouped sections — File, Title, Video, Audio,
 Chapters, Subtitles — and every stream is one row (the Chapters section is a
@@ -375,6 +395,8 @@ output-exists warning reflects the newly written file.
 
 ## Server routes
 
+- `GET /api/links` — the configured top-right UI links as `{ label, url }`
+  entries (`[]` when none were passed).
 - `GET /api/files` — media files under the root, recursively, most recently
   modified first.
 - `POST /api/analysis` — `{ file }` → `{ analysis, default_mapping,
@@ -400,10 +422,12 @@ The server binary takes all configuration from CLI options: `--root DIR`
 (media root, default current working directory), `--host ADDR` (alias `--bind
 ADDR`; IPv4 listen address, default `127.0.0.1`, `0.0.0.0` for all
 interfaces), `--port PORT` (1-65535, default 8080), `--output-format FORMAT`
-(alias `--path-format FORMAT`) for the lookup-match path template, and
-`-h`/`--help`. Unknown options, missing values, invalid addresses, invalid
-ports and invalid formats exit 2 with a message and usage, while `--help`
-exits 0. No environment variables configure the service.
+(alias `--path-format FORMAT`) for the lookup-match path template, `--links
+LIST` for comma-separated `Label:URL` links shown top-right in the web UI
+(URLs must start with `http://` or `https://`), and `-h`/`--help`. Unknown
+options, missing values, invalid addresses, invalid ports, invalid formats
+and malformed links exit 2 with a message and usage, while `--help` exits 0.
+No environment variables configure the service.
 
 ## Open design points
 

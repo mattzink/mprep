@@ -156,8 +156,8 @@ jobs:
             echo "- \`mprep-linux-x64.tar.zst\` (Linux x64; glibc 2.35+, needs \`ffmpeg\`/\`ffprobe\` on PATH)"
             echo
             echo '```bash'
-            echo "curl -fsSLO \"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/mprep-linux-x64.tar.zst\""
-            echo "mkdir -p mprep && tar --zstd -xf mprep-linux-x64.tar.zst -C mprep"
+            echo "mkdir -p mprep"
+            echo "curl -fsSL \"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/mprep-linux-x64.tar.zst\" | tar --zstd -xf - -C mprep"
             echo "cd mprep"
             echo "./mprep --root /path/to/media"
             echo '```'

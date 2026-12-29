@@ -5,7 +5,7 @@
 // output names, captured logs, cancellation, and temp-file cleanup — then
 // verifies produced media with ffprobe. Never touches the user's real library.
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
@@ -47,16 +47,44 @@ for (const name of readdirSync(FIXTURES)) {
   }
 }
 
-const port = await new Promise((resolve, reject) => {
-  const srv = net.createServer()
-  srv.on('error', reject)
-  srv.listen(0, '127.0.0.1', () => {
-    const p = srv.address().port
-    srv.close(() => resolve(p))
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port
+      srv.close(() => resolve(p))
+    })
   })
-})
+}
+function waitExit(child, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve({ code: child.exitCode, signal: child.signalCode })
+      return
+    }
+    let settled = false
+    const finish = (code, signal) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ code, signal })
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      finish(null, 'SIGKILL(timeout)')
+    }, timeoutMs)
+    child.once('exit', (code, signal) => finish(code, signal))
+  })
+}
+const port = await freePort()
 const base = `http://127.0.0.1:${port}`
-const server = spawn(SERVER_BIN, ['--root', MEDIA, '--host', '127.0.0.1', '--port', String(port)], {
+const server = spawn(SERVER_BIN, [
+  '--root', MEDIA,
+  '--host', '127.0.0.1',
+  '--port', String(port),
+  '--links', 'Homepage:http://home.test:8080/hi,Search:https://google.test/',
+], {
   cwd: ROOT,
   env: process.env,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -119,6 +147,7 @@ try {
   const rootPage = await fetch(`${base}/`)
   const rootHtml = await rootPage.text()
   check(rootPage.status === 200 && rootHtml.includes('/app.js'), 'root URL serves the UI')
+  check(rootHtml.includes('id="top-links"'), 'root UI carries the top-links container')
   for (const asset of ['/styles.css', '/app.js']) {
     const res = await fetch(base + asset)
     check(res.status === 200, `${asset} is served`)
@@ -127,7 +156,11 @@ try {
     const oldUi = await fetch(base + old)
     check(oldUi.status === 404, `${old} route is removed`)
   }
-  info('files listing and UI routes')
+  const links = await get('/api/links')
+  check(Array.isArray(links) && links.length === 2, 'links route returns configured links')
+  check(links[0]?.label === 'Homepage' && links[0]?.url === 'http://home.test:8080/hi', 'first link matches --links')
+  check(links[1]?.label === 'Search' && links[1]?.url === 'https://google.test/', 'second link matches --links')
+  info('files listing, links and UI routes')
 
   // 1. Default write of movie.mkv: a real conversion through the job runner.
   const analysis = await post('/api/analysis', { file: 'movie.mkv' })
@@ -160,7 +193,11 @@ try {
     const chapterTitles = (outProbe.chapters ?? []).map((c) => c.tags?.title)
     check(chapterTitles[0] === 'Chapter 1' && chapterTitles[1] === 'Chapter 2', `chapters use default titles, got ${chapterTitles.join(', ')}`)
   }
-  info('default conversion, logs, ffprobe verification, cleanup')
+  await sleep(30)
+  check(/mprep: job \d+ started: movie-1\.mkv/.test(serverLog), 'job start logged to stderr')
+  check(/mprep: job \d+ ffmpeg: /.test(serverLog), 'ffmpeg output mirrored to stderr')
+  check(/mprep: job \d+ done: movie-1\.mkv/.test(serverLog), 'job completion logged to stderr')
+  info('default conversion, logs, ffmpeg journal, ffprobe verification, cleanup')
 
   // 1b. Custom chapter titles (for example Copy Source in the UI) are written
   // into the chapter metadata instead of the Chapter N defaults.
@@ -269,15 +306,124 @@ try {
   const stillUp = await get('/api/files')
   check(stillUp.includes('movie.mkv'), 'service still answers after rejected requests')
   info('rejected request keeps server up')
+
+  // 7. Graceful shutdown cancels an active ffmpeg job, reaps its process
+  // group, and removes partial output and temp files before exiting 0.
+  const SHIM = join(WORK, 'shim')
+  const SHUTDOWN_MEDIA = join(WORK, 'shutdown-media')
+  mkdirSync(SHIM, { recursive: true })
+  mkdirSync(SHUTDOWN_MEDIA, { recursive: true })
+  cpSync(join(FIXTURES, 'movie.mkv'), join(SHUTDOWN_MEDIA, 'movie.mkv'))
+  writeFileSync(join(SHUTDOWN_MEDIA, 'stale.temp_chapters.txt'), 'old')
+  writeFileSync(join(SHUTDOWN_MEDIA, 'stale.temp_chapters.txt.log'), 'old')
+  const realFfmpeg = spawnSync('sh', ['-c', 'command -v ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+  const shim = `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "ffmetadata" ]; then
+    exec "${realFfmpeg}" "$@"
+  fi
+done
+last=""
+for arg in "$@"; do
+  last="$arg"
+done
+printf 'partial output\n' > "$last"
+printf 'fake ffmpeg started\n'
+printf 'frame=    1 fps=0.0\r'
+sleep 30
+`
+  writeFileSync(join(SHIM, 'ffmpeg'), shim)
+  chmodSync(join(SHIM, 'ffmpeg'), 0o755)
+  const sPort = await freePort()
+  const sBase = `http://127.0.0.1:${sPort}`
+  const sServer = spawn(SERVER_BIN, ['--root', SHUTDOWN_MEDIA, '--host', '127.0.0.1', '--port', String(sPort)], {
+    cwd: ROOT,
+    env: { ...process.env, PATH: `${SHIM}:${process.env.PATH}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let sLog = ''
+  sServer.stdout.on('data', (d) => { sLog += d })
+  sServer.stderr.on('data', (d) => { sLog += d })
+  try {
+    let ready = false
+    for (let i = 0; i < 100; i++) {
+      try {
+        const res = await fetch(`${sBase}/api/files`)
+        if (res.ok) { ready = true; break }
+      } catch {}
+      await sleep(50)
+    }
+    check(ready, 'shutdown test server answered')
+    check(!existsSync(join(SHUTDOWN_MEDIA, 'stale.temp_chapters.txt')) && !existsSync(join(SHUTDOWN_MEDIA, 'stale.temp_chapters.txt.log')), 'startup sweep removed stale temp files')
+    check(sLog.includes('mprep: cleaned 2 stale temp file(s)'), 'startup sweep logged')
+    const sPost = async (path, body) => {
+      const res = await fetch(sBase + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) throw new Error(`POST ${path} answered ${res.status}`)
+      return res.json()
+    }
+    const sGet = async (path) => {
+      const res = await fetch(sBase + path)
+      if (!res.ok) throw new Error(`GET ${path} answered ${res.status}`)
+      return res.json()
+    }
+    const sAnalysis = await sPost('/api/analysis', { file: 'movie.mkv' })
+    const sWrite = await sPost('/api/write', {
+      file: 'movie.mkv',
+      mapping: { ...sAnalysis.default_mapping, output: 'shutdown-test.mkv' },
+    })
+    check(sWrite.ok, `shutdown test write queued (${sWrite.error})`)
+    let running = false
+    for (let i = 0; i < 100; i++) {
+      const j = await sGet(`/api/jobs/${sWrite.job}`)
+      if (j.state === 'running') { running = true; break }
+      await sleep(20)
+    }
+    check(running, 'shutdown test job reached running')
+    let started = false
+    for (let i = 0; i < 100; i++) {
+      if (existsSync(join(SHUTDOWN_MEDIA, 'shutdown-test.mkv')) && sLog.includes('fake ffmpeg started')) {
+        started = true
+        break
+      }
+      await sleep(20)
+    }
+    check(started, 'fake ffmpeg produced partial output and logged')
+    check(existsSync(join(SHUTDOWN_MEDIA, 'shutdown-test.temp_chapters.txt')), 'temp chapter file exists while running')
+    sServer.kill('SIGTERM')
+    const sExit = await waitExit(sServer)
+    check(sExit.code === 0 && sExit.signal === null, `graceful shutdown exits 0, got code ${sExit.code} signal ${sExit.signal}`)
+    const sTemps = readdirSync(SHUTDOWN_MEDIA).filter((n) => n.includes('.temp_chapters') || n.endsWith('.log'))
+    check(sTemps.length === 0, `graceful shutdown cleaned temp files, left: ${sTemps.join(', ')}`)
+    check(!existsSync(join(SHUTDOWN_MEDIA, 'shutdown-test.mkv')), 'graceful shutdown removed partial output')
+    check(sLog.includes('mprep stopping') && sLog.includes('mprep stopped'), 'shutdown lifecycle logged')
+    check(/mprep: job \d+ ffmpeg: fake ffmpeg started/.test(sLog), 'ffmpeg output mirrored to stderr during job')
+    check(/mprep: job \d+ cancelled: shutdown-test\.mkv/.test(sLog), 'cancelled job logged on shutdown')
+    info('graceful shutdown cancels active job and cleans up')
+  } finally {
+    if (sServer.exitCode === null && sServer.signalCode === null) {
+      sServer.kill('SIGKILL')
+      await waitExit(sServer, 1000)
+    }
+  }
+
+  // 8. Idle shutdown also exits cleanly with lifecycle logs.
+  server.kill('SIGTERM')
+  const mainExit = await waitExit(server)
+  check(mainExit.code === 0 && mainExit.signal === null, `idle shutdown exits 0, got code ${mainExit.code} signal ${mainExit.signal}`)
+  check(serverLog.includes('mprep stopping') && serverLog.includes('mprep stopped'), 'idle shutdown lifecycle logged')
+  info('idle graceful shutdown')
 } catch (err) {
   failures += 1
   console.error(`FAIL: ${err?.stack ?? err}`)
 } finally {
-  server.kill('SIGTERM')
-  await new Promise((resolve) => {
-    const timer = setTimeout(() => { server.kill('SIGKILL'); resolve() }, 2000)
-    server.on('exit', () => { clearTimeout(timer); resolve() })
-  })
+  if (server.exitCode === null && server.signalCode === null) {
+    server.kill('SIGTERM')
+    await waitExit(server, 3000)
+  }
 }
 
 if (failures > 0) {

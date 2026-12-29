@@ -13,7 +13,8 @@ npm, no build step. All tooling is managed by [mise](https://mise.jdx.dev).
 
 ## Status
 
-The plain HTML frontend serves at `/` — a FILE section
+The plain HTML frontend serves at `/` (an optional `--links` list adds link
+shortcuts to the top-right of the header) — a FILE section
 first (input path with a media-file dropdown picker and an editable output
 path whose `.mkv`/`.mp4` extension selects the container), then the input analysis grouped
 into Title / Video / Audio / Chapters / Subtitles sections, every stream one
@@ -79,13 +80,92 @@ Unpack it, run from the extracted directory so the server finds `web`, and
 point it at a media library (`ffmpeg`/`ffprobe` must be on `PATH`):
 
 ```sh
-tar --zstd -xf mprep-linux-x64.tar.zst -C mprep
+mkdir -p mprep
+curl -fsSL https://github.com/mattzink/mprep/releases/latest/download/mprep-linux-x64.tar.zst \
+  | tar --zstd -xf - -C mprep
 cd mprep
 ./mprep --root /path/to/media
 ```
 
 `mise run archive` builds the same archive locally at
 `dist/mprep-linux-x64.tar.zst` (needs `zstd`).
+
+## Install as a systemd service
+
+This example unpacks mprep into `/opt/mprep` and serves `/srv/media` on port
+80 as a dedicated `shared` user and group. Adjust the paths as needed.
+
+```sh
+sudo groupadd --system shared
+sudo useradd --system --gid shared \
+  --home-dir /var/lib/mprep --shell /usr/sbin/nologin shared
+
+sudo mkdir -p /opt/mprep
+curl -fsSL https://github.com/mattzink/mprep/releases/latest/download/mprep-linux-x64.tar.zst \
+  | sudo tar --no-same-owner --zstd -xf - -C /opt/mprep
+sudo chmod 755 /opt/mprep /opt/mprep/mprep
+sudo chmod -R a+rX /opt/mprep
+
+sudo mkdir -p /srv/media
+sudo chown -R shared:shared /srv/media
+
+sudo apt install ffmpeg
+```
+
+Create `/etc/systemd/system/mprep.service`:
+
+```ini
+[Unit]
+Description=mprep media preparation web service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=shared
+Group=shared
+WorkingDirectory=/opt/mprep
+ExecStart=/opt/mprep/mprep --root /srv/media --host 0.0.0.0 --port 80
+Restart=on-failure
+RestartSec=2
+
+# Allow the non-root service to bind port 80
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Hardening; keep the media root writable for outputs and temp files
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/media
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then enable and start it:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now mprep.service
+systemctl status mprep.service
+curl http://127.0.0.1/api/files
+```
+
+`Type=exec` marks the service started once the binary has executed while the
+long-running server stays in the foreground for its lifetime. On
+`SIGTERM`/`SIGINT`, mprep drains in-flight HTTP connections, cancels queued and
+active conversions, removes their temp and partial files, and exits 0. Job
+start/end/cancel summaries and `ffmpeg` output are mirrored to stderr, so
+`journalctl -u mprep` carries the operational log.
+
+`WorkingDirectory` must contain the extracted `web/` directory so the server
+can serve the frontend, and the service account needs write access to the
+media root for outputs and temp chapter/log files. Add `--links 'Label:URL,…'`
+to `ExecStart` for top-right header links. Port 80 needs the
+`CAP_NET_BIND_SERVICE` capability shown above. mprep has no authentication or
+TLS, so restrict port 80 with a firewall or keep `--host 127.0.0.1` behind a
+TLS reverse proxy.
 
 ## Command-line options
 
@@ -103,9 +183,14 @@ The server binary takes its configuration from CLI options only. Run `mprep
   `The Matrix (1999)/The Matrix (1999) 1080p Dolby TrueHD Atmos 5.1.mkv`.
   Empty formats, absolute/traversal paths, and unknown or unclosed
   placeholders are rejected at startup.
+- `--links LIST` — comma-separated `Label:URL` links shown at the top-right
+  of the web UI, opened in a new tab. Each URL must start with `http://` or
+  `https://`; malformed entries are rejected at startup. Example:
+  `--links 'Homepage:http://home.com:8080/hi,Search:https://google.com'`.
 
 ```sh
-./mprep --root /path/to/media --host 0.0.0.0 --output-format '<Title> (<Year>)/<Title> - <VRes>p.<Ext>'
+./mprep --root /path/to/media --host 0.0.0.0 --output-format '<Title> (<Year>)/<Title> - <VRes>p.<Ext>' \
+  --links 'Homepage:http://home.com:8080/hi,Search:https://google.com'
 ```
 
 ## Layout

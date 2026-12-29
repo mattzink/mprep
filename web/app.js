@@ -1225,6 +1225,32 @@ async function loadFile(name) {
   }
 }
 
+function renderLinks(links) {
+  const nav = $('top-links');
+  if (!nav) return;
+  const items = [];
+  for (const item of Array.isArray(links) ? links : []) {
+    const label = String(item?.label ?? '').trim();
+    const url = String(item?.url ?? '').trim();
+    if (!label || !/^https?:\/\//.test(url)) continue;
+    items.push(h('a', {
+      href: url,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    }, label));
+  }
+  nav.replaceChildren(...items);
+  nav.hidden = items.length === 0;
+}
+
+async function loadLinks() {
+  try {
+    const res = await fetch('/api/links');
+    if (!res.ok) return;
+    renderLinks(await res.json());
+  } catch {}
+}
+
 function wireStaticControls() {
   const showBtn = $('show-config');
   showBtn.addEventListener('click', () => {
@@ -1255,6 +1281,7 @@ function wireStaticControls() {
 
 async function init() {
   wireStaticControls();
+  loadLinks();
   state.filesLoading = true;
   setStatus('Scanning media…');
   renderPanels();
