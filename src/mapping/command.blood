@@ -839,9 +839,31 @@ pub fn output_path(analysis: Analysis, choice: UserMapping) -> str {
 /// The default path format used after a lookup match selection.
 pub const DEFAULT_OUTPUT_FORMAT: str = "<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>"
 
+/// Standard vertical resolution when either frame dimension names one of the
+/// common formats (3840/2160, 2560/1440, 1920/1080, 1280/720, 854/480); a
+/// cropped or non-standard frame keeps its actual height.
+fn standard_vres(width: u64, height: u64) -> u64 {
+    if height == 2160 || width == 3840 {
+        return 2160
+    }
+    if height == 1440 || width == 2560 {
+        return 1440
+    }
+    if height == 1080 || width == 1920 {
+        return 1080
+    }
+    if height == 720 || width == 1280 {
+        return 720
+    }
+    if height == 480 || width == 854 || width == 853 || width == 852 || width == 640 || width == 720 {
+        return 480
+    }
+    height
+}
+
 /// The pieces a lookup match output format substitutes: sanitized title,
-/// year, vertical resolution digits, first mapped audio's effective track
-/// title, and the container extension.
+/// year, standardized vertical resolution digits, first mapped audio's
+/// effective track title, and the container extension.
 priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str, str, str) {
     let chosen_title = std.text.trim(if choice.title.len() > 0 { choice.title.clone() } else { file_stem(analysis.file) })
     let fallback_title = file_stem(analysis.file)
@@ -854,7 +876,7 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
         if s.kind == "video" && s.height > 0 {
             let .Some((action, _)) = choice_for(choice, s.index) else { continue }
             if action != "skip" {
-                vres = s.height
+                vres = standard_vres(s.width, s.height)
                 break
             }
         }
@@ -862,7 +884,7 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
     if vres == 0 {
         for s in analysis.streams {
             if s.kind == "video" && s.height > 0 {
-                vres = s.height
+                vres = standard_vres(s.width, s.height)
                 break
             }
         }
@@ -888,7 +910,8 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
 
 /// The default output path proposed after a lookup match selection:
 /// `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is
-/// the first mapped video's height and Audio is its track-title override when
+/// the first mapped video's standardized vertical resolution and Audio is
+/// its track-title override when
 /// set, otherwise its codec name (with `Atmos` where applicable, without the
 /// channel suffix that default track titles carry). Missing year, resolution
 /// or audio segments are omitted; `/` in the title or audio name becomes `-` so the

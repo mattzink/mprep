@@ -153,7 +153,10 @@ checked on disk (the UI uses the same resolver to seed its default output
 path, and warns when an edited path already exists). A lookup match also
 proposes a title/year naming pattern through the same package, by default
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is the
-first mapped video's height and Audio is the first mapped audio's track-title
+first mapped video's standardized vertical resolution — a frame whose width or
+height names 2160p, 1440p, 1080p, 720p or 480p returns that standard vertical
+size (`3840×2100` → `2160p`), while a non-standard frame keeps its actual
+height (`1660×840` → `840p`) — and Audio is the first mapped audio's track-title
 override when set, otherwise its codec name including `Atmos` where relevant
 but without the channel descriptor (`Dolby TrueHD Atmos`, not `Dolby TrueHD
 Atmos 5.1`); default track titles written into the output keep the channel

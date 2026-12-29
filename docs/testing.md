@@ -29,9 +29,9 @@ as they land.
   cleaner, defaults, `preview_command`, extension-selected container variants
   (MKV / MP4 subtitle codecs and output extension checks), output-path
   existence resolution over an in-memory filesystem, directory picks, and the lookup
-  match output naming (title/year folder, resolution, first mapped audio
-  codec name without channel suffix, overrides and container extension),
-  filename sanitization (smart
+  match output naming (title/year folder, standard-or-actual resolution from
+  either video dimension, first mapped audio codec name without channel
+  suffix, overrides and container extension), filename sanitization (smart
   replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), illegal
   filename character validation, and chapter title rewriting (default
   `Chapter N`, custom/Copy Source titles, missing title insertion) are

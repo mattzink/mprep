@@ -195,6 +195,34 @@ test "lookup match output path uses title, year, resolution and first mapped aud
     assert matched_output_path(sanitized, sc) == "Movie - The Sequel/Movie - The Sequel 1080p.mkv"
 }
 
+test "output resolution recognizes standard dimensions on either axis" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let choice = default_mapping(a)
+    choice.title = "Movie"
+    a.streams[0].width = 3840
+    a.streams[0].height = 2100
+    assert format_output_path(a, choice, "<VRes>") == "2160"
+    assert matched_output_path(a, choice) == "Movie/Movie 2160p.mkv"
+    a.streams[0].width = 2560
+    a.streams[0].height = 1300
+    assert format_output_path(a, choice, "<VRes>") == "1440"
+    a.streams[0].width = 1920
+    a.streams[0].height = 800
+    assert format_output_path(a, choice, "<VRes>") == "1080"
+    a.streams[0].width = 1280
+    a.streams[0].height = 536
+    assert format_output_path(a, choice, "<VRes>") == "720"
+    a.streams[0].width = 854
+    a.streams[0].height = 360
+    assert format_output_path(a, choice, "<VRes>") == "480"
+    a.streams[0].width = 3440
+    a.streams[0].height = 1440
+    assert format_output_path(a, choice, "<VRes>") == "1440"
+    a.streams[0].width = 1660
+    a.streams[0].height = 840
+    assert format_output_path(a, choice, "<VRes>") == "840"
+}
+
 test "generated names sanitize illegal filename characters" {
     assert sanitize_filename("Movie: The Sequel") == "Movie - The Sequel"
     assert sanitize_filename("Face/Off") == "Face - Off"
