@@ -329,7 +329,7 @@ for arg in "$@"; do
 done
 printf 'partial output\n' > "$last"
 printf 'fake ffmpeg started\n'
-printf 'frame=    1 fps=0.0\r'
+printf 'frame=    1 fps=1.0\rframe=    2 fps=2.0\r'
 sleep 30
 `
   writeFileSync(join(SHIM, 'ffmpeg'), shim)
@@ -393,6 +393,16 @@ sleep 30
     }
     check(started, 'fake ffmpeg produced partial output and logged')
     check(existsSync(join(SHUTDOWN_MEDIA, 'shutdown-test.temp_chapters.txt')), 'temp chapter file exists while running')
+    let logReady = false
+    for (let i = 0; i < 100; i++) {
+      const j = await sGet(`/api/jobs/${sWrite.job}`)
+      if ((j.log ?? []).some((line) => line.includes('frame=    2 fps=2.0'))) { logReady = true; break }
+      await sleep(20)
+    }
+    check(logReady, 'progress lines reach the job log')
+    const sJob = await sGet(`/api/jobs/${sWrite.job}`)
+    check((sJob.log ?? []).every((line) => !line.includes('\r')), 'job log lines contain no carriage returns')
+    check((sJob.log ?? []).some((line) => line === 'frame=    1 fps=1.0'), 'CR-separated progress becomes its own line')
     sServer.kill('SIGTERM')
     const sExit = await waitExit(sServer)
     check(sExit.code === 0 && sExit.signal === null, `graceful shutdown exits 0, got code ${sExit.code} signal ${sExit.signal}`)

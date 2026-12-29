@@ -49,7 +49,8 @@ as they land.
   (nothing overwritten), an invalid mapping rejected before any job, two
   queued writes producing distinct outputs, cancellation of an active job
   removing its partial output, temp chapter/log cleanup on every path, job
-  start/done/failed/cancelled summaries and mirrored `ffmpeg` lines on stderr,
+  start/done/failed/cancelled summaries, CR-normalized job log lines and
+  mirrored `ffmpeg` lines on stderr,
   startup sweep of stale temp files, and graceful `SIGTERM` shutdown of a
   running fake-`ffmpeg` job (and of an idle server) exiting 0 after removing
   the active job's temp files and partial output; produced media is checked

@@ -210,10 +210,12 @@ runs at a time. The server opens a `SIGTERM`/`SIGINT` watcher and runs
 starting the next queued job spawns `ffmpeg` detached with merged
 stdout/stderr redirected to a temp log file beside the chapter file, and
 monitoring the active job checks the exit status and copies the log file into
-the job record. Newly completed log lines are also mirrored to stderr with a
-`mprep: job N ffmpeg:` prefix, and job start/done/failed/cancelled transitions
-print one summary line each, so `journalctl -u mprep` holds the operational
-log alongside the UI's job history. Cancel sends `SIGTERM` to the job's
+the job record. Both the UI reply and journal mirror normalize ffmpeg's
+carriage-return progress updates and CRLF endings to plain newlines; newly
+completed lines are mirrored to stderr with a `mprep: job N ffmpeg:` prefix,
+and job start/done/failed/cancelled transitions print one summary line each,
+so `journalctl -u mprep` holds the operational log alongside the UI's job
+history. Cancel sends `SIGTERM` to the job's
 process group and marks it `cancelling` until the runner reaps it as
 `cancelled`. Terminal states are `done` (exit 0), `failed` (non-zero exit or
 signal, with the exit code and an error message) and `cancelled`. Every

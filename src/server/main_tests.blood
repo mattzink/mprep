@@ -148,6 +148,11 @@ test "links route returns configured UI links" {
     }
 }
 
+test "job log normalizes carriage-return progress lines" {
+    assert normalize_log_text("a\r\nb\rc\n") == "a\nb\nc\n"
+    assert normalize_log_text("plain\nlines\n") == "plain\nlines\n"
+}
+
 test "startup sweep removes stale conversion temp files" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/media/sub")?
