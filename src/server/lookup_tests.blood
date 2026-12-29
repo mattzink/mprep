@@ -1,0 +1,83 @@
+namespace server
+
+test "file name cleaning strips release tags and year" {
+    assert clean_file_title("The.Matrix.1999.1080p.BluRay.x264.mkv") == "the matrix"
+    assert file_year("The.Matrix.1999.1080p.mkv") == "1999"
+    assert clean_file_title("1917.mkv") == "1917"
+    assert file_year("1917.mkv") == ""
+    assert lookup_queries("The Matrix", "the.matrix.1999.1080p.mkv") == ["the matrix 1999"]
+    assert lookup_queries("", "the.matrix.1999.mkv") == ["the matrix 1999"]
+}
+
+test "match titles strip medium disambiguators" {
+    assert clean_match_title("The Great Outdoors (film)") == "The Great Outdoors"
+    assert clean_match_title("Whiplash (2014 film)") == "Whiplash"
+    assert clean_match_title("The Matrix") == "The Matrix"
+    assert clean_match_title("The Matrix (franchise)") == "The Matrix (franchise)"
+}
+
+test "dirty embedded titles clean like file names and fall back to the file" {
+    let dirty = "The.Great.Outdoors.1988.1080p.BluRay.x264"
+    assert clean_title_text(dirty) == "the great outdoors"
+    assert year_in_text(dirty) == "1988"
+    assert lookup_queries(dirty, "the great outdoors.mp4") == ["the great outdoors 1988"]
+    assert lookup_queries("", "the great outdoors.mp4") == ["the great outdoors"]
+    assert lookup_queries("MKVToolNix", "the great outdoors.mp4") == ["mkvtoolnix", "the great outdoors"]
+}
+
+test "first_year finds a four digit year in prose" {
+    assert first_year("The Matrix is a 1999 science fiction action film") == "1999"
+    assert first_year("(2003) film") == "2003"
+    assert first_year("no year here 12345") == ""
+}
+
+test "ranking prefers the exact film and extracts year and synopsis" {
+    let pages: Vec<LookupPage> = [
+        LookupPage { title: "The Matrix (franchise)", description: "American film franchise", extract: "A franchise of four feature films." },
+        LookupPage { title: "The Matrix", description: "1999 film by the Wachowskis", extract: "The Matrix is a 1999 science fiction action film.\nSecond paragraph." },
+        LookupPage { title: "Matrix (mathematics)", description: "Mathematical concept", extract: "A matrix is a rectangular array." },
+    ]
+    let got = rank_matches("The Matrix", "the.matrix.1999.1080p.mkv", pages)
+    assert got.len() == 2
+    assert got[0].title == "The Matrix"
+    assert got[0].year == "1999"
+    assert got[0].comment == "The Matrix is a 1999 science fiction action film."
+    assert got[1].title == "The Matrix (franchise)"
+}
+
+test "lookup_live falls back to the file-name query when the tag query yields no film" {
+    let junk_search = r#"{"pages":[{"title":"MKVToolNix","description":"software"}]}"#
+    let film_search = r#"{"pages":[{"title":"The Great Outdoors (film)","description":"1988 film by Howard Deutch"}]}"#
+    let extracts = r#"{"query":{"pages":[{"title":"MKVToolNix","extract":"MKVToolNix is a software tool."},{"title":"The Great Outdoors (film)","extract":"The Great Outdoors is a 1988 comedy film."}]}}"#
+    let routes: Vec<http.StubRoute> = [
+        http.StubRoute.text(http.Method.Get, http.StubMatch.Target { target: "/w/rest.php/v1/search/page?q=mkvtoolnix&limit=8" }, 200u16, junk_search),
+        http.StubRoute.text(http.Method.Get, http.StubMatch.Target { target: "/w/rest.php/v1/search/page?q=the%20great%20outdoors&limit=8" }, 200u16, film_search),
+        http.StubRoute.text(http.Method.Get, http.StubMatch.Exact { path: "/w/api.php" }, 200u16, extracts),
+    ]
+    let config = http.ClientStubConfig { routes: routes }
+    provide { http.Client.Stub(move config) } {
+        let got = lookup_live(LookupRequest { title: "MKVToolNix", file: "the great outdoors.mp4" })
+        assert got.ok
+        assert got.matches.len() == 1
+        assert got.matches[0].title == "The Great Outdoors"
+        assert got.matches[0].year == "1988"
+    }
+}
+
+test "lookup_live queries wikipedia and builds matches" {
+    let search = r#"{"pages":[{"title":"The Matrix","description":"1999 film by the Wachowskis"},{"title":"The Matrix Reloaded","description":"2003 film"}]}"#
+    let extracts = r#"{"query":{"pages":[{"title":"The Matrix","extract":"The Matrix is a 1999 film.\nMore."},{"title":"The Matrix Reloaded","extract":"The Matrix Reloaded is a 2003 film."}]}}"#
+    let routes: Vec<http.StubRoute> = [
+        http.StubRoute.text(http.Method.Get, http.StubMatch.Exact { path: "/w/rest.php/v1/search/page" }, 200u16, search),
+        http.StubRoute.text(http.Method.Get, http.StubMatch.Exact { path: "/w/api.php" }, 200u16, extracts),
+    ]
+    let config = http.ClientStubConfig { routes: routes }
+    provide { http.Client.Stub(move config) } {
+        let got = lookup_live(LookupRequest { title: "The Matrix", file: "the.matrix.1999.1080p.mkv" })
+        assert got.ok
+        assert got.matches.len() == 2
+        assert got.matches[0].title == "The Matrix"
+        assert got.matches[0].year == "1999"
+        assert got.matches[0].comment == "The Matrix is a 1999 film."
+    }
+}

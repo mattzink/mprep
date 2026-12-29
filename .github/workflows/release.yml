@@ -1,0 +1,167 @@
+name: Release
+
+on:
+  # One release per day, not per push: pushes get fast feedback from ci.yml
+  # without touching the release feed. The schedule publishes everything
+  # committed since the last release; workflow_dispatch ships an urgent fix
+  # now (it goes through the same guard — a trigger with nothing new
+  # publishes nothing). Crons run in UTC and GitHub scheduling can be hours
+  # late, so the hour is approximate.
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+# Publishes must land in commit order: queue concurrent runs, never cancel
+# them (a scheduled run overlapped by a manual trigger).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Guard and version
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.guard.outputs.released }}
+      version: ${{ steps.version.outputs.version }}
+      last-tag: ${{ steps.guard.outputs.last-tag }}
+    steps:
+      # Full clone: the guard resolves the previous tag and counts commits
+      # since it; the version step scans existing tags.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # A release covers every commit since the last release tag (this
+      # workflow tags each published build). An empty day, or a manual
+      # trigger right after a release, stops here — before any build work.
+      - name: Release guard
+        id: guard
+        run: |
+          LAST=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          echo "last-tag=${LAST}" >> "$GITHUB_OUTPUT"
+          if [ -z "$LAST" ] || [ "$(git rev-list "${LAST}..HEAD" --count)" -gt 0 ]; then
+            echo "New commits since ${LAST:-the first release} — releasing."
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No commits since ${LAST} — nothing to release."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Version: major.minor from VERSION, patch one past the highest
+      # v<BASE>.* tag. Queued runs see prior tags, so failed or skipped runs
+      # consume nothing and no two runs compute the same number.
+      - name: Compute version
+        id: version
+        if: steps.guard.outputs.released == 'true'
+        run: |
+          BASE=$(tr -d '[:space:]' < VERSION)
+          LAST=$(git tag -l "v${BASE}.*" | sed "s/^v${BASE}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          echo "version=${BASE}.$(( ${LAST:--1} + 1 ))" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Build, Test, Package (Linux)
+    runs-on: ubuntu-latest
+    needs: version
+    if: needs.version.outputs.released == 'true'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - run: mise trust
+      - run: mise install
+
+      - run: mise run setup
+      - run: mise run build
+      - run: mise run test
+      - run: mise run fixtures
+      - run: mise run acceptance
+
+      # Fixed-name archive so the releases/latest/download URL never changes:
+      # the server binary + the static web UI + README + LICENSE, nothing else.
+      # The server serves src/web relative to its working directory, so the
+      # archive unpacks as a runnable directory. zstd level 19 (the default is
+      # 3): the archive is what users download, and the daily release cadence
+      # makes the slower compression free.
+      - name: Install zstd
+        run: |
+          if ! command -v zstd >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y zstd
+          fi
+
+      - run: mise run archive
+
+      # archive: false → the artifact IS the tarball (not a zip wrapping it).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mprep-linux-x64.tar.zst
+          path: dist/mprep-linux-x64.tar.zst
+          archive: false
+
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [version, linux]
+    if: needs.version.outputs.released == 'true'
+    permissions:
+      contents: write
+    steps:
+      # Full clone: the notes step logs the commits since the last tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: mprep-linux-x64.tar.zst
+
+      - name: Write release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          LAST_TAG: ${{ needs.version.outputs.last-tag }}
+        run: |
+          # One release per published build: install instructions plus every
+          # commit since the last release tag, crediting authors. The
+          # schedule/dispatch events carry no push before-commit to range
+          # from, so the previous tag is the anchor.
+          if [ -n "$LAST_TAG" ]; then
+            RANGE="${LAST_TAG}..${GITHUB_SHA}"
+          else
+            RANGE="${GITHUB_SHA}~1..${GITHUB_SHA}"
+          fi
+          {
+            echo "mprep \`${VERSION}\` — localhost web service for video remuxing."
+            echo
+            echo "**Archive:**"
+            echo
+            echo "- \`mprep-linux-x64.tar.zst\` (Linux x64; needs \`ffmpeg\`/\`ffprobe\` on PATH)"
+            echo
+            echo '```bash'
+            echo "curl -fsSLO \"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/mprep-linux-x64.tar.zst\""
+            echo "mkdir -p mprep && tar --zstd -xf mprep-linux-x64.tar.zst -C mprep"
+            echo "cd mprep"
+            echo "./mprep --root /path/to/media"
+            echo '```'
+            echo
+            echo "The service binds loopback only and serves the UI at \`http://127.0.0.1:8080/ui/\` (run \`./mprep\` from the extracted directory so it can find \`src/web\`)."
+            echo
+            echo "## Commits"
+            git log --no-merges --pretty=format:"- [%h](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/%H) %s (%an)" "$RANGE"
+            echo
+          } > release-notes.md
+
+      # The tag is unique per run (one past the highest published patch), so
+      # no release is ever overwritten.
+      - name: Create release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          name: v${{ needs.version.outputs.version }}
+          body_path: release-notes.md
+          files: |
+            mprep-linux-x64.tar.zst

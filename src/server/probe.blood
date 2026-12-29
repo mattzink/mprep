@@ -1,0 +1,75 @@
+/// The I/O half of analysis: run ffprobe and the ffmetadata extraction as
+/// child processes, and walk the media root. Everything typed lives in the
+/// mapping package; these functions only move bytes.
+namespace server
+
+pub fn run_probe(path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("ffprobe")
+    cmd.args.push("-v")
+    cmd.args.push("quiet")
+    cmd.args.push("-print_format")
+    cmd.args.push("json")
+    cmd.args.push("-show_streams")
+    cmd.args.push("-show_format")
+    cmd.args.push(path.clone())
+    std.sys.Process.run(cmd)?.stdout
+}
+
+/// Extract chapters as ffmetadata on stdout.
+pub fn extract_chapters(path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args.push("-v")
+    cmd.args.push("quiet")
+    cmd.args.push("-i")
+    cmd.args.push(path.clone())
+    cmd.args.push("-f")
+    cmd.args.push("ffmetadata")
+    cmd.args.push("-")
+    std.sys.Process.run(cmd)?.stdout
+}
+
+fn rel_join(rel: str, name: str) -> str {
+    if rel.len() == 0 { name.clone() } else { "${rel}/${name}" }
+}
+
+pub fn list_media(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<(str, i64)> = []
+    let stack: Vec<(str, str)> = []
+    stack.push((root.clone(), ""))
+    loop {
+        let (abs, rel) = stack.pop() catch { std.NotFound { .. } => break }
+        for entry in std.sys.Fs.list(abs)? {
+            if entry.kind is .Dir {
+                stack.push((std.path.join(abs, entry.name), rel_join(rel, entry.name)))
+            } else if entry.kind is .File && mapping.is_media_file(entry.name) {
+                let path = std.path.join(abs, entry.name)
+                let stamp = try {
+                    std.sys.Fs.stat(path)?.modified.ns
+                } catch {
+                    std.sys.IoError { .. } => 0i64
+                }
+                found.push((rel_join(rel, entry.name), stamp))
+            }
+        }
+    }
+    // Most recently modified first; names break ties so the order is stable.
+    found.sort_by(|a: (str, i64), b: (str, i64)| -> std.Ordering {
+        let by_time = b.1.cmp(a.1)
+        if by_time is .Equal { a.0.cmp(b.0) } else { by_time }
+    })
+    let out: Vec<str> = []
+    for item in found {
+        out.push(item.0.clone())
+    }
+    out
+}
+
+pub fn srts_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind is .File {
+            names.push(entry.name.clone())
+        }
+    }
+    mapping.pick_external_srts(names)
+}

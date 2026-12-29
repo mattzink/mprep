@@ -1,0 +1,67 @@
+[tools]
+# Blood is pinned: pre-alpha, no backward compatibility before 1.0. Bump
+# deliberately after reading the release notes, and re-read the version-matched
+# skill (see the skill task below) after every bump.
+"github:anomalyco/blood" = "0.0.25"
+# conda:ffmpeg per the mise registry; verify ffprobe ships alongside at setup.
+ffmpeg = "latest"
+# Clang 16+ is required for native links; the same version zbot pins.
+clang = "23.1.7"
+# lld is not a mise registry name; the conda backend carries it (same LLVM
+# version as clang) and provides the linker Blood's native build uses.
+"conda:lld" = "23.1.7"
+# JS-side acceptance harness only (matches the siblings).
+node = "26"
+
+[tasks.setup]
+description = "Fetch and lock Blood package dependencies"
+run = """
+sh scripts/fix-conda-sysroot.sh
+blood pkg lock
+"""
+sources = ["workspace.blood", "src/server/package.blood", "src/mapping/package.blood", "scripts/fix-conda-sysroot.sh"]
+
+[tasks.build]
+description = "Check, lint and build mprep into dist/"
+run = """
+blood check && blood lint && mkdir -p dist && blood build server.main -o dist/mprep
+"""
+
+[tasks.test]
+description = "Run Blood tests"
+run = "blood test"
+
+[tasks.serve]
+description = "Run the service on 127.0.0.1:8080"
+run = "blood run server.main --"
+
+[tasks.fixtures]
+description = "Regenerate the synthetic media fixtures under tmp/fixtures"
+run = "node scripts/make-fixtures.mjs"
+
+[tasks.acceptance]
+description = "Drive the built server's write path against a scratch copy of the fixtures"
+run = "node scripts/acceptance.mjs"
+
+[tasks.archive]
+description = "Package the built server and web UI into dist/mprep-linux-x64.tar.zst"
+run = """
+rm -rf tmp/archive-package
+mkdir -p tmp/archive-package/src/web
+cp dist/mprep tmp/archive-package/mprep
+chmod 755 tmp/archive-package/mprep
+cp src/web/index.html src/web/styles.css src/web/app.js tmp/archive-package/src/web/
+cp README.md LICENSE tmp/archive-package/
+tar -C tmp/archive-package -cf - . | zstd -q -19 -f -o dist/mprep-linux-x64.tar.zst
+rm -rf tmp/archive-package
+"""
+
+# The version-matched Blood skill ships inside the compiler archive next to the
+# binary (SKILL.md, std.sig, pkg.sig, examples/, references/) and is kept in
+# sync with each release upstream. Print its path instead of vendoring a copy
+# that would go stale at every version bump.
+[tasks.skill]
+description = "Print the bundled Blood skill directory for the pinned toolchain"
+run = """
+dirname "$(mise which blood)"/../share/skill
+"""

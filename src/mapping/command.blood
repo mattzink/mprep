@@ -1,0 +1,740 @@
+/// The command builder: the user's track choices plus the analysis become the
+/// exact ffmpeg argv the writer runs, plus the output-path resolution
+/// (stem + counter, never overwrite). Pure functions over the analysis types.
+namespace mapping
+
+/// Why a mapping was rejected. The reason is written for the user: it names
+/// the stream and the rule the choice broke.
+pub struct InvalidMapping {
+    pub reason: str
+}
+
+/// One input stream's desired fate. `action` is one of "copy", "transcode"
+/// or "skip"; `preset` selects an audio transcode target ("aac", "opus",
+/// "eac3") and only applies there. An empty preset on an audio transcode
+/// means the default rule: E-AC-3 at 256k for two channels or
+/// fewer, 768k otherwise. `track_title` overrides the output track title —
+/// empty leaves the builder's computed title (codec table, subtitle rules)
+/// in place. Actions travel as strings on the wire because the UI posts
+/// JSON; validation narrows them before anything is built.
+@derive(std.Json)
+pub struct TrackChoice {
+    pub index: u64
+    pub action: str
+    pub preset: str
+    pub track_title: str = ""
+    /// Language tag override for the output track; empty falls back to the
+    /// track's own input language. The baseline hardcodes `eng`; writing the
+    /// track's language (and allowing an override) is a deliberate deviation.
+    pub language: str = ""
+}
+
+/// The language tag the builder writes for a stream: the override when set,
+/// otherwise the track's own input language.
+priv fn language_of(choice: UserMapping, index: u64, input_lang: str) -> str {
+    for t in choice.tracks {
+        if t.index == index {
+            if t.language.len() > 0 {
+                return t.language.clone()
+            }
+        }
+    }
+    input_lang.clone()
+}
+
+@derive(std.Json)
+pub struct UserMapping {
+    pub tracks: Vec<TrackChoice>
+    pub title: str
+    pub year: str
+    pub comment: str
+    /// External SRT paths the user excluded; everything else next to the
+    /// input is included as SRT by default.
+    pub skip_srts: Vec<str> = []
+    /// Output file path; its extension selects the container (`.mkv` or
+    /// `.mp4`) and the subtitle transcode target. Empty means the input stem
+    /// plus `.mkv` beside the input.
+    pub output: str = ""
+}
+
+/// The container named by an output path's extension, or empty when the
+/// extension is neither `.mkv` nor `.mp4`.
+fn container_from_path(path: str) -> str {
+    let lower = std.text.lower(path)
+    if lower.ends_with(".mp4") {
+        "mp4"
+    } else if lower.ends_with(".mkv") {
+        "mkv"
+    } else {
+        ""
+    }
+}
+
+/// The extension used for a lookup-match output: follows the current output
+/// path's container when it names one, otherwise Matroska (`.mkv`).
+fn matched_ext(choice: UserMapping) -> str {
+    if container_from_path(choice.output) == "mp4" { "mp4" } else { "mkv" }
+}
+
+/// The subtitle codec a transcode targets in the chosen container: SRT for
+/// Matroska, mov_text (the subtitle codec MP4 carries) for MP4.
+fn subtitle_target(container: str) -> str {
+    if container == "mp4" { "mov_text" } else { "srt" }
+}
+
+/// The language gate: `eng`, `und` or an empty tag all count.
+pub fn is_english_or_und(lang: str) -> bool {
+    lang == "eng" || lang == "und" || lang == ""
+}
+
+/// The default mapping: first video copy, later videos skip;
+/// English-or-undefined audio copies except pcm and flac, which transcode to
+/// E-AC-3 under its bitrate rule (flac follows the same default as pcm);
+/// English-or-undefined subtitles copy except text codecs (mov_text and
+/// anything containing "text"), which transcode to SRT; everything else
+/// skips. Streams missing a choice are treated as skip at build time.
+pub fn default_mapping(analysis: Analysis) -> UserMapping {
+    let tracks: Vec<TrackChoice> = []
+    let videos_seen = 0u64
+    for s in analysis.streams {
+        let action = "skip"
+        let preset = ""
+        if s.kind == "video" {
+            videos_seen += 1
+            action = if videos_seen == 1 { "copy" } else { "skip" }
+        } else if !is_english_or_und(s.language) {
+            action = "skip"
+        } else if s.kind == "audio" {
+            action = if s.codec.starts_with("pcm") || s.codec == "flac" { "transcode" } else { "copy" }
+        } else if s.kind == "subtitle" {
+            action = if s.codec == "mov_text" || s.codec.contains("text") { "transcode" } else { "copy" }
+        } else {
+            action = "skip"
+        }
+        tracks.push(TrackChoice { index: s.index, action: action, preset: preset })
+    }
+    UserMapping { tracks: tracks, title: "", year: "", comment: "" }
+}
+
+/// The chosen (action, preset) for a stream index, or None when the mapping
+/// says nothing about it. Fields are cloned out so no borrow escapes.
+fn choice_for(choice: UserMapping, index: u64) -> Option<(str, str)> {
+    for t in choice.tracks {
+        if t.index == index {
+            return .Some((t.action.clone(), t.preset.clone()))
+        }
+    }
+    .None
+}
+
+/// The user's track-title override for a stream index, or empty when the
+/// computed title stands.
+fn track_title_of(choice: UserMapping, index: u64) -> str {
+    for t in choice.tracks {
+        if t.index == index {
+            return t.track_title.clone()
+        }
+    }
+    ""
+}
+
+/// The reason an output file name does not select a supported container, or
+/// empty when it ends in `.mkv` or `.mp4`.
+pub fn output_name_error(output: str) -> str {
+    if container_from_path(output).len() > 0 {
+        return ""
+    }
+    "Output needs an .mkv or .mp4 file name"
+}
+
+/// True when the user excluded this external SRT from the output.
+fn srt_skipped(choice: UserMapping, srt: str) -> bool {
+    for x in choice.skip_srts {
+        if x == srt {
+            return true
+        }
+    }
+    false
+}
+
+fn kind_at(analysis: Analysis, index: u64) -> Option<str> {
+    for s in analysis.streams {
+        if s.index == index {
+            return .Some(s.kind.clone())
+        }
+    }
+    .None
+}
+
+fn codec_at(analysis: Analysis, index: u64) -> str {
+    for s in analysis.streams {
+        if s.index == index {
+            return s.codec.clone()
+        }
+    }
+    ""
+}
+
+fn validate(analysis: Analysis, choice: UserMapping, container: str) fails { InvalidMapping } {
+    let seen: Vec<u64> = []
+    for t in choice.tracks {
+        if seen.contains(t.index) {
+            fail InvalidMapping { reason: "duplicate choice for stream index ${t.index}" }
+        }
+        seen.push(t.index)
+        let .Some(kind) = kind_at(analysis, t.index) else {
+            fail InvalidMapping { reason: "stream index ${t.index} is not in the analysis" }
+        }
+        if t.action != "copy" && t.action != "transcode" && t.action != "skip" {
+            fail InvalidMapping { reason: "unknown action '${t.action}' for stream index ${t.index}" }
+        }
+        if kind == "video" && t.action == "transcode" {
+            fail InvalidMapping { reason: "video streams are copy or skip only" }
+        }
+        if kind != "video" && kind != "audio" && kind != "subtitle" && t.action != "skip" {
+            fail InvalidMapping { reason: "stream index ${t.index} is not a mappable media stream" }
+        }
+        if t.action == "transcode" && kind == "audio"
+            && t.preset != "" && t.preset != "aac" && t.preset != "opus" && t.preset != "eac3" {
+            fail InvalidMapping { reason: "unknown audio preset '${t.preset}'" }
+        }
+        if kind == "subtitle" && t.action == "copy" && container == "mp4" {
+            let codec = codec_at(analysis, t.index)
+            if codec != "mov_text" && codec != "tx3g" {
+                fail InvalidMapping { reason: "subtitle stream ${t.index} cannot be copied into MP4; transcode to mov_text or skip" }
+            }
+        }
+    }
+}
+
+fn path_join(dir: str, name: str) -> str {
+    if dir.len() == 0 || dir == "." {
+        name.clone()
+    } else {
+        "${dir}/${name}"
+    }
+}
+
+/// Resolve a named output file in `dir` to a free name: while the name is
+/// in `taken` a counter is inserted before the extension (movie.mkv ->
+/// movie-1.mkv, movie-2.mkv, ...). `taken` holds the directory's entry names.
+pub fn resolve_named_output(dir: str, name: str, taken: Vec<str>) -> str {
+    let stem = file_stem(name)
+    let ext = if name.len() > stem.len() { name[stem.len()..name.len()].clone() } else { "" }
+    let candidate_name = name.clone()
+    let counter = 1u64
+    while taken.contains(candidate_name) {
+        let numbered = "${stem}-${counter}${ext}"
+        candidate_name = numbered
+        counter += 1
+    }
+    path_join(dir, candidate_name)
+}
+
+/// Default output naming: stem + .mkv beside the input, with a counter
+/// suffix while the candidate name is taken. `taken` is the set of names
+/// already in the directory, so the check stays pure and testable.
+pub fn resolve_output(dir: str, stem: str, taken: Vec<str>) -> str {
+    resolve_named_output(dir, "${stem}.mkv", taken)
+}
+
+pub fn file_basename(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The directory part of a slash-separated path, or empty when the path has
+/// no directory component.
+pub fn file_dir(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        parts.push(part.clone())
+    }
+    if parts.len() <= 1 {
+        return ""
+    }
+    let head: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        head.push(parts[i].clone())
+    }
+    std.text.join(head, "/")
+}
+
+pub fn file_stem(path: str) -> str {
+    let base = file_basename(path)
+    let parts = base.split(".")
+    if parts.len() <= 1 {
+        return base
+    }
+    // A leading dot with no other dot is the whole name for dotfiles.
+    if base.starts_with(".") && parts.len() == 2 {
+        return base
+    }
+    let head: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        head.push(parts[i].clone())
+    }
+    std.text.join(head, ".")
+}
+
+pub fn count_lines(text: str) -> u64 {
+    let n = 0u64
+    for line in text.lines() {
+        n += 1
+    }
+    n
+}
+
+/// The base audio track title: a transcoded track names its output codec,
+/// otherwise the input codec table applies.
+fn audio_base_title(s: StreamInfo, action: str, preset: str) -> str {
+    if action == "transcode" {
+        let (target, _) = transcode_spec(preset, s.channels)
+        if target == "eac3" {
+            return "Dolby Digital+"
+        } else if target == "aac" {
+            return "AAC"
+        } else if target == "opus" {
+            return "Opus"
+        }
+    }
+    let title = "English Audio"
+    if s.codec == "truehd" {
+        title = "Dolby TrueHD"
+    } else if s.codec == "eac3" {
+        title = "Dolby Digital+"
+    } else if s.codec == "ac3" {
+        title = "Dolby Digital"
+    } else if s.codec.contains("dts") {
+        if s.profile.contains("HD MA") {
+            title = "DTS-HD Master Audio"
+        } else if s.profile.contains("HD HRA") || s.codec_long.contains("High Resolution") {
+            title = "DTS-HD High Resolution"
+        } else if s.profile.contains("X") {
+            title = "DTS:X"
+        } else {
+            title = "DTS"
+        }
+    } else if s.codec == "aac" {
+        title = "AAC"
+    } else if s.codec == "alac" {
+        title = "ALAC Lossless"
+    } else if s.codec == "flac" {
+        title = "FLAC Lossless"
+    } else if s.codec.starts_with("pcm") {
+        title = "Dolby Digital+"
+    }
+    title
+}
+
+/// The audio track title for the chosen action: codec table, then an Atmos
+/// suffix, then a channel designation.
+fn audio_title_for(s: StreamInfo, action: str, preset: str) -> str {
+    let title = audio_base_title(s, action, preset)
+    let full = title.clone()
+    if s.profile.contains("Atmos") || s.codec_long.contains("Atmos") || s.title.contains("Atmos") {
+        full = "${title} Atmos"
+    }
+    if s.channels == 1 {
+        full = "${full} Mono"
+    } else if s.channels == 2 {
+        full = "${full} Stereo"
+    } else if s.channels >= 6 {
+        full = "${full} ${s.channels - 1}.1"
+    }
+    full
+}
+
+/// The transcode target for an audio stream: a named preset's fixed bitrate,
+/// or — with no preset — the default E-AC-3 rule (256k for two channels or
+/// fewer, 768k otherwise), which pcm and flac defaults share.
+fn transcode_spec(preset: str, channels: u64) -> (str, str) {
+    if preset == "aac" {
+        return ("aac", "256k")
+    } else if preset == "opus" {
+        return ("opus", "192k")
+    } else if preset == "eac3" {
+        return ("eac3", "640k")
+    }
+    if channels <= 2 {
+        return ("eac3", "256k")
+    }
+    ("eac3", "768k")
+}
+
+/// Build the ffmpeg argv (without the program name) from the analysis, the
+/// chosen mapping and the resolved paths. The chapter file is always the
+/// second input; `-map_chapters` follows the more-than-two-cleaned-lines rule.
+/// Index arithmetic follows output slots:
+/// `-c:a:N` counts audio outputs, `-c:s:N` counts subtitle outputs, and
+/// `-metadata:s:N` / `-disposition:s:N` count output slots (video first when
+/// mapped, so audio starts at slot 1).
+pub fn build_command(
+    analysis: Analysis,
+    choice: UserMapping,
+    input: str,
+    chapter_file: str,
+    chapter_lines: u64,
+    output: str,
+    srts: Vec<str>,
+) -> Vec<str> fails { InvalidMapping } {
+    let name_error = output_name_error(output)
+    if name_error.len() > 0 {
+        fail InvalidMapping { reason: name_error }
+    }
+    let container = container_from_path(output)
+    validate(analysis, choice, container)?
+
+    let args: Vec<str> = ["-y", "-i", input.clone(), "-i", chapter_file.clone()]
+    for srt in srts {
+        if srt_skipped(choice, srt) {
+            continue
+        }
+        args.push("-i")
+        args.push(srt.clone())
+    }
+
+    // Video slot: the first video stream whose action is not skip. Only copy
+    // is legal for video, so any mapped video lands in output slot 0.
+    let video_mapped = for s in analysis.streams {
+        if s.kind == "video" {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action != "skip" {
+                args.push("-map")
+                args.push("0:${s.index}")
+                break true
+            }
+        }
+    } else {
+        false
+    }
+
+    let target = if video_mapped { 1u64 } else { 0u64 }
+    let audio_ordinal = 0u64
+
+    // Audio maps first as a group, then subtitles with their codec choice
+    // interleaved, then the external SRTs — the fixed ordering.
+    for s in analysis.streams {
+        if s.kind == "audio" {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action != "skip" {
+                args.push("-map")
+                args.push("0:${s.index}")
+            }
+        }
+    }
+    let sub_index = 0u64
+    for s in analysis.streams {
+        if s.kind == "subtitle" {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action == "skip" {
+                continue
+            }
+            args.push("-map")
+            args.push("0:${s.index}")
+            let codec = if action == "transcode" { subtitle_target(container) } else { "copy" }
+            args.push("-c:s:${sub_index}")
+            args.push(codec)
+            sub_index += 1
+        }
+    }
+    let ext_input = 2u64
+    for srt in srts {
+        if srt_skipped(choice, srt) {
+            continue
+        }
+        args.push("-map")
+        args.push("${ext_input}:0")
+        args.push("-c:s:${sub_index}")
+        args.push(subtitle_target(container))
+        sub_index += 1
+        ext_input += 1
+    }
+
+    if chapter_lines > 2 {
+        args.push("-map_chapters")
+        args.push("1")
+    } else {
+        args.push("-map_chapters")
+        args.push("-1")
+    }
+
+    args.push("-map_metadata:g")
+    args.push("-1")
+    args.push("-map_metadata:s:v")
+    args.push("-1")
+    args.push("-map_metadata:s:a")
+    args.push("-1")
+    args.push("-map_metadata:s:s")
+    args.push("-1")
+
+    let title = if choice.title.len() > 0 { choice.title.clone() } else { file_stem(input) }
+    if title.len() > 0 {
+        args.push("-metadata")
+        args.push("title=${title}")
+    }
+    if choice.year.len() > 0 {
+        args.push("-metadata")
+        args.push("DATE_RELEASED=${choice.year}")
+    }
+    if choice.comment.len() > 0 {
+        args.push("-metadata")
+        args.push("COMMENT=${choice.comment}")
+    }
+
+    // Track tagging in output-slot order: audio, embedded subtitles, then
+    // external SRTs.
+    let first_sub_frames = 0u64
+    let mapped_subs = 0u64
+    for s in analysis.streams {
+        if s.kind == "audio" {
+            let .Some((action, preset)) = choice_for(choice, s.index) else { continue }
+            if action == "skip" {
+                continue
+            }
+            if action == "transcode" {
+                let (codec, bit) = transcode_spec(preset, s.channels)
+                args.push("-c:a:${audio_ordinal}")
+                args.push(codec)
+                args.push("-b:a:${audio_ordinal}")
+                args.push(bit)
+            } else {
+                args.push("-c:a:${audio_ordinal}")
+                args.push("copy")
+            }
+            let override = track_title_of(choice, s.index)
+            let track_title = if override.len() > 0 { override } else { audio_title_for(s, action, preset) }
+            let lang = language_of(choice, s.index, s.language)
+            args.push("-metadata:s:${target}")
+            args.push("language=${lang}")
+            args.push("-metadata:s:${target}")
+            args.push("title=${track_title}")
+            target += 1
+            audio_ordinal += 1
+        }
+    }
+    for s in analysis.streams {
+        if s.kind == "subtitle" {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action == "skip" {
+                continue
+            }
+            let sub_title = "English"
+            let forced_out = "0"
+            if s.forced || s.title.contains("Forced") {
+                sub_title = "English (Forced)"
+                forced_out = "forced"
+            } else if s.hearing_impaired || s.title.contains("SDH") || s.title.contains("CC") {
+                sub_title = "English SDH"
+            } else if mapped_subs == 1 && first_sub_frames > 0 && s.frames > first_sub_frames {
+                sub_title = "English SDH"
+            }
+            let override = track_title_of(choice, s.index)
+            if override.len() > 0 {
+                sub_title = override
+            }
+            let lang = language_of(choice, s.index, s.language)
+            args.push("-metadata:s:${target}")
+            args.push("language=${lang}")
+            args.push("-metadata:s:${target}")
+            args.push("title=${sub_title}")
+            args.push("-disposition:s:${target}")
+            args.push(forced_out)
+            if mapped_subs == 0 {
+                first_sub_frames = s.frames
+            }
+            mapped_subs += 1
+            target += 1
+        }
+    }
+    for srt in srts {
+        if srt_skipped(choice, srt) {
+            continue
+        }
+        let low = std.text.lower(file_basename(srt))
+        let ext_title = "English"
+        let forced_out = "0"
+        if low.contains("forced") {
+            ext_title = "English (Forced)"
+            forced_out = "forced"
+        } else if low.contains("sdh") || low.contains("cc") {
+            ext_title = "English SDH"
+        }
+        args.push("-metadata:s:${target}")
+        args.push("language=eng")
+        args.push("-metadata:s:${target}")
+        args.push("title=${ext_title}")
+        args.push("-disposition:s:${target}")
+        args.push(forced_out)
+        target += 1
+    }
+
+    if video_mapped {
+        args.push("-c:v")
+        args.push("copy")
+    }
+    args.push(output.clone())
+    args
+}
+
+/// The output path a mapping names: its output override, or the input's
+/// directory plus the stem and the default `.mkv` extension.
+pub fn output_path(analysis: Analysis, choice: UserMapping) -> str {
+    if choice.output.len() > 0 {
+        return choice.output.clone()
+    }
+    let dir = file_dir(analysis.file)
+    let name = "${file_stem(analysis.file)}.mkv"
+    if dir.len() == 0 { name } else { "${dir}/${name}" }
+}
+
+/// The default path format used after a lookup match selection.
+pub const DEFAULT_OUTPUT_FORMAT: str = "<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>"
+
+/// The pieces a lookup match output format substitutes: sanitized title,
+/// year, vertical resolution digits, first mapped audio's effective track
+/// title, and the container extension.
+priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str, str, str) {
+    let chosen_title = std.text.trim(if choice.title.len() > 0 { choice.title.clone() } else { file_stem(analysis.file) })
+    let fallback_title = file_stem(analysis.file)
+    let title = std.text.replace(if chosen_title.len() > 0 { chosen_title } else { fallback_title }, "/", "-")
+    let year = std.text.replace(std.text.trim(choice.year), "/", "-")
+
+    let vres = 0u64
+    for s in analysis.streams {
+        if s.kind == "video" && s.height > 0 {
+            let .Some((action, _)) = choice_for(choice, s.index) else { continue }
+            if action != "skip" {
+                vres = s.height
+                break
+            }
+        }
+    }
+    if vres == 0 {
+        for s in analysis.streams {
+            if s.kind == "video" && s.height > 0 {
+                vres = s.height
+                break
+            }
+        }
+    }
+
+    let audio_name = ""
+    for s in analysis.streams {
+        if s.kind == "audio" {
+            let .Some((action, preset)) = choice_for(choice, s.index) else { continue }
+            if action != "skip" {
+                let override = track_title_of(choice, s.index)
+                let raw = if override.len() > 0 { override } else { audio_title_for(s, action, preset) }
+                audio_name = std.text.replace(std.text.trim(raw), "/", "-")
+                break
+            }
+        }
+    }
+
+    let vres_text = if vres > 0 { "${vres}" } else { "" }
+    let ext = matched_ext(choice)
+    (title, year, vres_text, audio_name, ext)
+}
+
+/// The default output path proposed after a lookup match selection:
+/// `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is
+/// the first mapped video's height and Audio is the first mapped audio
+/// stream's effective track title. Missing year, resolution or audio
+/// segments are omitted; `/` in the title or audio name becomes `-` so the
+/// folder stays one level deep. The extension follows the current output
+/// path's container (`.mkv` by default).
+pub fn matched_output_path(analysis: Analysis, choice: UserMapping) -> str {
+    let (title, year, vres, audio_name, ext) = output_fields(analysis, choice)
+    let base = if year.len() > 0 { "${title} (${year})" } else { title }
+    let filename = base.clone()
+    if vres.len() > 0 {
+        filename = "${filename} ${vres}p"
+    }
+    if audio_name.len() > 0 {
+        filename = "${filename} ${audio_name}"
+    }
+    "${base}/${filename}.${ext}"
+}
+
+/// Render a user-supplied lookup match output format. Tokens are replaced
+/// once in a left-to-right scan, so substituted values never re-expand:
+/// `<Title>`, `<Year>`, `<VRes>` (resolution digits), `<Audio>` and `<Ext>`.
+pub fn format_output_path(analysis: Analysis, choice: UserMapping, format: str) -> str {
+    let (title, year, vres, audio_name, ext) = output_fields(analysis, choice)
+    let out = ""
+    let pos = 0u64
+    loop {
+        let open = try { std.text.find_from(format, "<", pos)? } catch {
+            std.NotFound { .. } => {
+                out.push(format[pos..format.len()])
+                break
+            }
+        }
+        let close = try { std.text.find_from(format, ">", open)? } catch {
+            std.NotFound { .. } => {
+                out.push(format[pos..format.len()])
+                break
+            }
+        }
+        out.push(format[pos..open])
+        let name = format[open + 1..close]
+        if name == "Title" {
+            out.push(title)
+        } else if name == "Year" {
+            out.push(year)
+        } else if name == "VRes" {
+            out.push(vres)
+        } else if name == "Audio" {
+            out.push(audio_name)
+        } else if name == "Ext" {
+            out.push(ext)
+        } else {
+            out.push(format[open..close + 1])
+        }
+        pos = close + 1
+    }
+    out
+}
+
+/// Why a user-supplied output format cannot be used, or empty when it is
+/// valid. Rejects empty/absolute/traversal formats and unknown or unclosed
+/// placeholders so a typo fails at startup instead of producing odd paths.
+pub fn output_format_error(format: str) -> str {
+    if format.len() == 0 {
+        return "output format must not be empty"
+    }
+    if format.starts_with("/") {
+        return "output format must be a relative path"
+    }
+    for seg in format.split("/") {
+        if seg == ".." {
+            return "output format must stay under the media root"
+        }
+    }
+    let parts = format.split("<")
+    for i in 1..parts.len() {
+        let rest = parts[i]
+        let chunks = rest.split(">")
+        if chunks.len() < 2 {
+            return "output format has an unclosed placeholder"
+        }
+        let name = chunks[0]
+        if name != "Title" && name != "Year" && name != "VRes" && name != "Audio" && name != "Ext" {
+            return "unknown placeholder <${name}>"
+        }
+    }
+    ""
+}
+
+/// The argv the UI's command preview shows: the builder run over the
+/// analysis with illustrative relative paths — the input file name as given,
+/// `temp_chapters.txt`, and the mapping's output path. Any chapter set maps
+/// chapters.
+pub fn preview_command(analysis: Analysis, choice: UserMapping) -> Vec<str> fails { InvalidMapping } {
+    let chapter_lines = if analysis.chapters.len() > 0 { 11 } else { 1 }
+    let input = analysis.file.clone()
+    let srts = analysis.external_srt.clone()
+    let output = output_path(analysis, choice)
+    build_command(analysis, choice, input, "temp_chapters.txt", chapter_lines, output, srts)?
+}

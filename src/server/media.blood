@@ -1,0 +1,279 @@
+/// The HTTP surface: media listing, per-file analysis and the command
+/// preview. Handlers speak only in recoverable failures so a bad request or a
+/// broken file degrades that call, never the server.
+namespace server
+
+@derive(std.Json)
+pub struct AnalysisRequest {
+    pub file: str
+}
+
+/// The analysis plus the default mapping: the UI starts from the same
+/// defaults the builder uses instead of re-deriving them in JavaScript.
+@derive(std.Json)
+pub struct AnalysisReply {
+    pub analysis: mapping.Analysis
+    pub default_mapping: mapping.UserMapping
+}
+
+/// The preview request: the analysis the UI holds plus the user's mapping.
+@derive(std.Json)
+pub struct CommandRequest {
+    pub analysis: mapping.Analysis
+    pub mapping: mapping.UserMapping
+}
+
+/// The built preview argv, or the validation reason when the mapping is
+/// rejected — a rejected mapping is a normal answer, not a failed request.
+/// `output_error` names a bad output file name separately so the UI can flag
+/// the output box; `output_exists` is true when the chosen output path
+/// already names a file under the media root. `matched_output` is the
+/// title/year + resolution + first mapped audio name a lookup match proposes.
+@derive(std.Json)
+pub struct CommandReply {
+    pub ok: bool
+    pub args: Vec<str>
+    pub reason: str
+    pub output_error: str = ""
+    pub output_exists: bool = false
+    pub matched_output: str = ""
+}
+
+/// The write request: the input file and the user's mapping. The server
+/// re-probes the file, validates the mapping, resolves a free output path,
+/// writes the cleaned chapter file and queues an ffmpeg job.
+@derive(std.Json)
+pub struct WriteRequest {
+    pub file: str
+    pub mapping: mapping.UserMapping
+}
+
+/// The queued job: its id, the resolved output path (root-relative) and the
+/// exact argv the runner will execute. A rejected request has ok=false and
+/// an error message instead of a job.
+@derive(std.Json)
+pub struct WriteReply {
+    pub ok: bool
+    pub error: str
+    pub job: u64
+    pub output: str
+    pub argv: Vec<str>
+}
+
+@derive(http.Api)
+service Media {
+    @http.get(path: "/api/files")
+    fn files() -> Vec<str> fails { std.sys.IoError }
+
+    @http.post(path: "/api/analysis")
+    @http.body(req)
+    fn analysis(req: AnalysisRequest) -> AnalysisReply fails { std.NotFound, std.sys.IoError }
+
+    @http.post(path: "/api/command")
+    @http.body(req)
+    fn command(req: CommandRequest) -> CommandReply
+
+    @http.post(path: "/api/lookup")
+    @http.body(req)
+    fn lookup(req: LookupRequest) -> LookupReply
+
+    @http.post(path: "/api/write")
+    @http.body(req)
+    fn write(req: WriteRequest) -> WriteReply
+
+    @http.get(path: "/api/jobs/{id}")
+    fn job(id: u64) -> JobReply
+
+    @http.post(path: "/api/jobs/{id}/cancel")
+    fn cancel(id: u64) -> JobReply
+}
+
+/// The defaults for a freshly analyzed file, with the title seeded
+/// to the file stem and the output named stem + `.mkv` beside the input while
+/// the candidate names in `taken` (the input directory's entries) are in use.
+pub fn default_mapping_for(analysis: mapping.Analysis, taken: Vec<str>) -> mapping.UserMapping {
+    let choice = mapping.default_mapping(analysis)
+    let stem = mapping.file_stem(analysis.file)
+    choice.title = stem.clone()
+    let dir = mapping.file_dir(analysis.file)
+    choice.output = mapping.resolve_output(dir, stem, taken)
+    choice
+}
+
+/// Run the shared builder over the request and wrap its outcome as a reply.
+/// An empty `output_format` uses the default lookup-match layout; otherwise
+/// the configured format string is rendered for `matched_output`.
+pub fn preview_reply(req: CommandRequest, output_format: str) -> CommandReply {
+    let output = mapping.output_path(req.analysis, req.mapping)
+    let output_error = mapping.output_name_error(output)
+    let matched_output = if output_format.len() > 0 {
+        mapping.format_output_path(req.analysis, req.mapping, output_format)
+    } else {
+        mapping.matched_output_path(req.analysis, req.mapping)
+    }
+    let built = try { mapping.preview_command(req.analysis, req.mapping)? } catch {
+        mapping.InvalidMapping { reason } => {
+            return CommandReply { ok: false, args: [], reason: reason.clone(), output_error: output_error, matched_output: matched_output }
+        }
+    }
+    CommandReply { ok: true, args: built, reason: "", output_error: output_error, matched_output: matched_output }
+}
+
+/// True when the mapping's output path resolves under the media root and a
+/// file already exists there.
+pub fn output_file_exists(root: str, analysis: mapping.Analysis, choice: mapping.UserMapping) -> bool needs { std.sys.Fs } {
+    let output = mapping.output_path(analysis, choice)
+    if output.len() == 0 {
+        return false
+    }
+    let .Some(path) = mapping.resolve_under(root, output) else {
+        return false
+    }
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Probe one input under the media root into the typed analysis plus the
+/// cleaned chapter text (what the write path puts in its temp chapter file).
+fn analyze_file(root: str, file: str) -> (mapping.Analysis, str, str) needs { std.sys.Fs, std.sys.Process } fails { std.NotFound, std.sys.IoError } {
+    let .Some(path) = mapping.resolve_under(root, file) else { fail std.NotFound {} }
+    if !std.sys.Fs.exists(path)? {
+        fail std.NotFound {}
+    }
+    let probe_json = try { run_probe(path)? } catch {
+        std.sys.Nonzero { .. } => fail std.sys.IoError { kind: .Invalid, path: path },
+        _ => ?
+    }
+    let probe = try { mapping.parse_probe(probe_json)? } catch {
+        std.json.Bad { .. } => fail std.sys.IoError { kind: .Invalid, path: path }
+    }
+    let chapters_raw = try { extract_chapters(path)? } catch {
+        std.sys.Nonzero { .. } => fail std.sys.IoError { kind: .Invalid, path: path },
+        _ => ?
+    }
+    let clean = mapping.clean_chapters(chapters_raw)
+    let chapters = try { mapping.parse_chapters(clean)? } catch {
+        std.Malformed { .. } => fail std.sys.IoError { kind: .Invalid, path: path }
+    }
+    let dir = std.path.parent(path)?
+    let analysis = mapping.Analysis {
+        file: file.clone()
+        streams: probe.streams
+        format: probe.format
+        duration_ms: probe.duration_ms
+        chapters: chapters
+        external_srt: srts_in(dir)?
+        input_title: probe.input_title
+        input_year: probe.input_year
+        input_comment: probe.input_comment
+    }
+    (analysis, clean, dir)
+}
+
+priv fn write_error(message: str) -> WriteReply {
+    WriteReply { ok: false, error: message.clone(), job: 0, output: "", argv: [] }
+}
+
+layer Media.Live(root: str, output_format: str): Media needs { std.sys.Fs, std.sys.Process, http.Client, Jobs } {
+    fn files() -> Vec<str> fails { std.sys.IoError } {
+        list_media(root)?
+    }
+
+    fn analysis(req: AnalysisRequest) -> AnalysisReply fails { std.NotFound, std.sys.IoError } {
+        let (analysis, _, dir) = analyze_file(root, req.file)?
+        let taken: Vec<str> = []
+        for entry in std.sys.Fs.list(dir)? {
+            taken.push(entry.name.clone())
+        }
+        AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, taken) }
+    }
+
+    fn command(req: CommandRequest) -> CommandReply {
+        let reply = preview_reply(req, output_format)
+        reply.output_exists = output_file_exists(root, req.analysis, req.mapping)
+        reply
+    }
+
+    fn lookup(req: LookupRequest) -> LookupReply {
+        lookup_live(req)
+    }
+
+    fn write(req: WriteRequest) -> WriteReply {
+        let analyzed = try { analyze_file(root, req.file)? } catch {
+            std.NotFound { .. } => return write_error("File not found"),
+            std.sys.IoError { .. } => return write_error("Could not analyze the input file"),
+        }
+        let (analysis, clean, source_dir) = analyzed
+        let choice = req.mapping
+        let desired = mapping.output_path(analysis, choice)
+        if desired.len() == 0 {
+            return write_error("The output path is empty")
+        }
+        let .Some(_) = mapping.resolve_under(root, desired) else {
+            return write_error("The output path must stay under the media root")
+        }
+        let out_dir_rel = mapping.file_dir(desired)
+        let out_name = mapping.file_basename(desired)
+        let out_parent_abs = if out_dir_rel.len() == 0 { root.clone() } else { std.path.join(root, out_dir_rel) }
+        let parent_exists = try { std.sys.Fs.exists(out_parent_abs)? } catch {
+            std.sys.IoError { .. } => false
+        }
+        let taken: Vec<str> = []
+        if parent_exists {
+            let listed = try { std.sys.Fs.list(out_parent_abs)? } catch {
+                std.sys.IoError { .. } => return write_error("Could not list the output directory")
+            }
+            for entry in listed {
+                taken.push(entry.name.clone())
+            }
+        }
+        let reserved = Jobs.reserved_outputs()
+        for i in 0..reserved.len() {
+            let r = reserved[i]
+            if mapping.file_dir(r) == out_dir_rel {
+                taken.push(mapping.file_basename(r))
+            }
+        }
+        let final_rel = mapping.resolve_named_output(out_dir_rel, out_name, taken)
+        let .Some(final_abs) = mapping.resolve_under(root, final_rel) else {
+            return write_error("The output path must stay under the media root")
+        }
+        let .Some(input_abs) = mapping.resolve_under(root, req.file) else {
+            return write_error("File not found")
+        }
+        let chapter_name = "${mapping.file_stem(final_rel)}.temp_chapters.txt"
+        let chapter_abs = std.path.join(out_parent_abs, chapter_name)
+        let srts: Vec<str> = []
+        for i in 0..analysis.external_srt.len() {
+            srts.push(std.path.join(source_dir, analysis.external_srt[i]))
+        }
+        let chapter_lines = mapping.count_lines(clean)
+        let built = try { mapping.build_command(analysis, choice, input_abs, chapter_abs, chapter_lines, final_abs, srts)? } catch {
+            mapping.InvalidMapping { reason } => return write_error(reason)
+        }
+        try { std.sys.Fs.make_dir_all(out_parent_abs)? } catch {
+            std.sys.IoError { .. } => return write_error("Could not create the output directory")
+        }
+        try { std.sys.Fs.write(chapter_abs, std.bytes.of_str(clean))? } catch {
+            std.sys.IoError { .. } => return write_error("Could not write the chapter file")
+        }
+        let job = Jobs.enqueue(JobSpec {
+            output: final_rel.clone()
+            argv: built.clone()
+            output_path: final_abs
+            chapter_path: chapter_abs
+        })
+        WriteReply { ok: true, error: "", job: job, output: final_rel, argv: built }
+    }
+
+    fn job(id: u64) -> JobReply {
+        Jobs.status(id)
+    }
+
+    fn cancel(id: u64) -> JobReply {
+        Jobs.cancel(id)
+    }
+}

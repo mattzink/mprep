@@ -1,0 +1,135 @@
+namespace server
+
+/// The parsed command-line options. An empty `output_format` keeps the
+/// default lookup-match output layout.
+pub struct CliOptions {
+    pub root: str
+    pub port: u16
+    pub output_format: str
+    pub help: bool
+}
+
+pub struct CliError {
+    pub message: str
+}
+
+const USAGE: str = """
+usage: mprep [OPTIONS]
+
+Options:
+  --root DIR               Media root directory (default: current directory)
+  --port PORT              Loopback port, 1-65535 (default: 8080)
+  --output-format FORMAT   Path format for lookup match selections
+  --path-format FORMAT     Alias for --output-format
+  -h, --help               Show this help and exit
+
+Placeholders: <Title>, <Year>, <VRes>, <Audio>, <Ext>
+Default format: <Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>
+"""
+
+fn parse_port(raw: str) -> u16 fails { CliError } {
+    let parsed = try { std.text.parse_u64(std.text.trim(raw))? } catch {
+        std.Malformed { .. } => 0u64,
+        std.Overflow { .. } => 0u64,
+    }
+    if parsed < 1u64 || parsed > 65535u64 {
+        fail CliError { message: "port must be a number between 1 and 65535" }
+    }
+    parsed.to_u16()
+}
+
+pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
+    let root = "."
+    let port = 8080u16
+    let output_format = ""
+    let help = false
+    let i = 0u64
+    loop {
+        let .Some(arg) = args.get_cloned(i) else { break }
+        i += 1
+        if arg == "--help" || arg == "-h" {
+            help = true
+        } else if arg == "--root" {
+            let .Some(value) = args.get_cloned(i) else {
+                fail CliError { message: "missing value for ${arg}" }
+            }
+            i += 1
+            if value.len() == 0 {
+                fail CliError { message: "root directory must not be empty" }
+            }
+            root = value
+        } else if arg.starts_with("--root=") {
+            let value = arg["--root=".len()..arg.len()].clone()
+            if value.len() == 0 {
+                fail CliError { message: "root directory must not be empty" }
+            }
+            root = value
+        } else if arg == "--port" {
+            let .Some(value) = args.get_view(i) else {
+                fail CliError { message: "missing value for ${arg}" }
+            }
+            i += 1
+            port = parse_port(value)?
+        } else if arg.starts_with("--port=") {
+            let value = arg["--port=".len()..arg.len()].clone()
+            port = parse_port(value)?
+        } else if arg == "--output-format" || arg == "--path-format" {
+            let .Some(value) = args.get_cloned(i) else {
+                fail CliError { message: "missing value for ${arg}" }
+            }
+            i += 1
+            if value.len() == 0 {
+                fail CliError { message: "output format must not be empty" }
+            }
+            output_format = value
+        } else if arg.starts_with("--output-format=") {
+            let value = arg["--output-format=".len()..arg.len()].clone()
+            if value.len() == 0 {
+                fail CliError { message: "output format must not be empty" }
+            }
+            output_format = value
+        } else if arg.starts_with("--path-format=") {
+            let value = arg["--path-format=".len()..arg.len()].clone()
+            if value.len() == 0 {
+                fail CliError { message: "output format must not be empty" }
+            }
+            output_format = value
+        } else {
+            fail CliError { message: "unknown option '${arg}'" }
+        }
+    }
+    if !help && output_format.len() > 0 {
+        let problem = mapping.output_format_error(output_format)
+        if problem.len() > 0 {
+            fail CliError { message: problem }
+        }
+    }
+    CliOptions { root: root, port: port, output_format: output_format, help: help }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let options = try { parse_cli(std.os.args())? } catch {
+            CliError { message } => {
+                std.sys.Stdio.eprintln("mprep: ${message}")
+                std.sys.Stdio.eprintln(USAGE)
+                std.sys.Process.exit(2u8)
+                return
+            }
+        }
+        if options.help {
+            std.sys.Stdio.eprintln(USAGE)
+            std.sys.Process.exit(0u8)
+            return
+        }
+        provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format), Media.Http.App, UiStatic } {
+            let port = options.port
+            std.sys.Stdio.eprintln("mprep serving on http://localhost:${port}/ (UI at /ui/, root ${options.root})")
+            // The reactor tick advances the conversion job runner every 50 ms.
+            http.serve_with(port, http.ServeOptions { tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
+                Jobs.tick()
+                http.TickAction.Continue
+            })?
+        }
+    }
+}

@@ -1,0 +1,13 @@
+# Blood workspace store and build output
+.blood/
+dist/
+
+# Local environment / scratch
+tmp/
+docs/local.md
+
+# Node dependencies (JS-side harness)
+node_modules/
+
+# Logs
+*.log

@@ -1,0 +1,228 @@
+/// Pure analysis of a probed media file: ffprobe JSON into typed streams,
+/// ffmetadata chapter text into typed chapters, and the directory-level
+/// picks (external subtitles, media listing, path containment) the service
+/// and the UI share. No I/O lives here.
+namespace mapping
+
+@derive(std.Json)
+pub struct StreamInfo {
+    pub index: u64
+    pub kind: str
+    pub codec: str
+    pub codec_long: str
+    pub profile: str
+    pub width: u64
+    pub height: u64
+    pub channels: u64
+    pub language: str
+    pub title: str
+    pub forced: bool
+    pub hearing_impaired: bool
+    pub frames: u64
+}
+
+@derive(std.Json)
+pub struct Chapter {
+    pub title: str
+    pub start_ms: u64
+    pub end_ms: u64
+}
+
+@derive(std.Json)
+pub struct Probe {
+    pub streams: Vec<StreamInfo>
+    pub format: str
+    pub duration_ms: u64
+    pub input_title: str = ""
+    pub input_year: str = ""
+    pub input_comment: str = ""
+}
+
+@derive(std.Json)
+pub struct Analysis {
+    pub file: str
+    pub streams: Vec<StreamInfo>
+    pub format: str
+    pub duration_ms: u64
+    pub chapters: Vec<Chapter>
+    pub external_srt: Vec<str>
+    pub input_title: str = ""
+    pub input_year: str = ""
+    pub input_comment: str = ""
+}
+
+fn stream_of(cur: std.json.Cursor) -> StreamInfo fails { std.json.Bad } {
+    let language = if cur.opt_field("tags")? is .Some(t) { t.opt_str("language")? ?? "und" } else { "und" }
+    let title = if cur.opt_field("tags")? is .Some(t) { t.opt_str("title")? ?? "" } else { "" }
+    // Containers disagree on nb_frames: Matroska leaves it out or numeric,
+    // MP4 reports it as a decimal string. Accept both, defaulting to 0.
+    let frames = try { cur.i64_or("nb_frames", 0)?.to_u64() } catch {
+        std.json.Bad { .. } => try { std.num.parse_u64(cur.opt_str("nb_frames")? ?? "0")? } catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 0,
+            std.json.Bad { .. } => 0
+        }
+    }
+    let forced = if cur.opt_field("disposition")? is .Some(d) { d.i64_or("forced", 0)? != 0 } else { false }
+    let hearing = if cur.opt_field("disposition")? is .Some(d) { d.i64_or("hearing_impaired", 0)? != 0 } else { false }
+    StreamInfo {
+        index: cur.field("index")?.as_u64()?
+        kind: cur.field("codec_type")?.as_str()?
+        codec: cur.field("codec_name")?.as_str()?
+        codec_long: cur.opt_str("codec_long_name")? ?? ""
+        profile: cur.opt_str("profile")? ?? ""
+        width: cur.i64_or("width", 0)?.to_u64()
+        height: cur.i64_or("height", 0)?.to_u64()
+        channels: cur.i64_or("channels", 0)?.to_u64()
+        language: language
+        title: title
+        forced: forced
+        hearing_impaired: hearing
+        frames: frames
+    }
+}
+
+pub fn parse_probe(json: str) -> Probe fails { std.json.Bad } {
+    let root = std.json.Cursor.new(std.bytes.of_str(json))
+    let streams: Vec<StreamInfo> = []
+    let arr = root.field("streams")?
+    let item = arr.next_elem()?
+    loop {
+        let .Some(cur) = item else { break }
+        streams.push(stream_of(cur)?)
+        item = arr.next_elem()?
+    }
+    let format_cur = root.field("format")?
+    let format_name = format_cur.opt_str("format_name")? ?? ""
+    // ffprobe writes duration as a decimal string, not a JSON number.
+    let duration_s = try { std.num.parse_f64(format_cur.opt_str("duration")? ?? "0")? }
+        catch { std.Malformed { .. } => 0.0, _ => ? }
+    // Containers name the same tags differently; take the first key that
+    // carries a value. These mirror the input for read-only display — the
+    // builder's defaults do not read them.
+    let tags = format_cur.opt_field("tags")?
+    let input_title = if tags is .Some(t) { first_tag(t, ["TITLE", "title"])? } else { "" }
+    let input_year = if tags is .Some(t) { first_tag(t, ["DATE", "DATE_RELEASED", "©day", "year"])? } else { "" }
+    let input_comment = if tags is .Some(t) { first_tag(t, ["COMMENT", "©cmt", "comment"])? } else { "" }
+    Probe {
+        streams: streams
+        format: format_name
+        duration_ms: (duration_s * 1000.0).to_u64()
+        input_title: input_title
+        input_year: input_year
+        input_comment: input_comment
+    }
+}
+
+/// The first non-empty value among a container's candidate tag keys.
+priv fn first_tag(tags: std.json.Cursor, keys: [str]) -> str fails { std.json.Bad } {
+    for k in keys {
+        let value = tags.opt_str(k)? ?? ""
+        if value.len() > 0 {
+            return value
+        }
+    }
+    ""
+}
+
+/// Keep only the lines the chapter pipeline needs: comments, section
+/// headers, timebase, start/end and titles. Everything else in an extracted
+/// ffmetadata file is per-stream noise the output must not carry.
+pub fn clean_chapters(raw: str) -> str {
+    let kept: Vec<str> = []
+    for line in raw.lines() {
+        if line.starts_with(";") || line.starts_with("[") || line.starts_with("TIMEBASE=")
+            || line.starts_with("START=") || line.starts_with("END=") || line.starts_with("title=") {
+            kept.push(line.clone())
+        }
+    }
+    std.text.join(kept, "\n")
+}
+
+pub fn parse_chapters(clean: str) -> Vec<Chapter> fails { std.Malformed } {
+    let lines: Vec<str> = []
+    for line in clean.lines() {
+        lines.push(line.clone())
+    }
+    let out: Vec<Chapter> = []
+    let in_chapter = false
+    let title: str = ""
+    let start = 0u64
+    let end = 0u64
+    // START/END are counted in TIMEBASE units; ffmpeg's writer emits
+    // 1/1000, so the defaults make the millisecond math a no-op for the
+    // common case while still rescaling any other timebase a file carries.
+    let num = 1u64
+    let den = 1000u64
+    let idx = 0u64
+    loop {
+        let .Some(line) = lines.get_cloned(idx) else { break }
+        idx += 1
+        if line.starts_with("[") {
+            if in_chapter {
+                out.push(Chapter { title: title, start_ms: (start * num * 1000) / den, end_ms: (end * num * 1000) / den })
+            }
+            in_chapter = line == "[CHAPTER]"
+            title = ""
+            start = 0
+            end = 0
+            num = 1
+            den = 1000
+            continue
+        }
+        if !in_chapter {
+            continue
+        }
+        if line.starts_with("title=") {
+            title = std.text.from_utf8_slice(std.bytes.of_str(line)[6..line.len()])?
+        } else if line.starts_with("START=") {
+            start = std.num.parse_u64(line[6..line.len()]) ?? start
+        } else if line.starts_with("END=") {
+            end = std.num.parse_u64(line[4..line.len()]) ?? end
+        } else if line.starts_with("TIMEBASE=") {
+            let slash: Vec<str> = []
+            for part in line.split("/") {
+                slash.push(part.clone())
+            }
+            let eq: Vec<str> = []
+            if slash.len() == 2 {
+                for part in slash[0].split("=") {
+                    eq.push(part.clone())
+                }
+            }
+            if slash.len() == 2 && eq.len() == 2 {
+                num = std.num.parse_u64(eq[1].clone()) ?? num
+                den = std.num.parse_u64(slash[1].clone()) ?? den
+            }
+        }
+    }
+    if in_chapter {
+        out.push(Chapter { title: title, start_ms: (start * num * 1000) / den, end_ms: (end * num * 1000) / den })
+    }
+    out
+}
+
+pub fn pick_external_srts(names: Vec<str>) -> Vec<str> {
+    names.filter { n => n.ends_with(".srt") }
+}
+
+pub fn is_media_file(name: str) -> bool {
+    let lower = std.text.lower(name)
+    lower.ends_with(".mkv") || lower.ends_with(".mp4") || lower.ends_with(".m2ts")
+        || lower.ends_with(".ts") || lower.ends_with(".mov") || lower.ends_with(".avi")
+        || lower.ends_with(".webm")
+}
+
+/// Contain a UI-supplied file name under the media root: no absolute paths,
+/// no traversal segments.
+pub fn resolve_under(root: str, file: str) -> Option<str> {
+    if file.len() == 0 || file.starts_with("/") {
+        return .None
+    }
+    for seg in file.split("/") {
+        if seg == ".." {
+            return .None
+        }
+    }
+    .Some(std.path.join(root, file))
+}

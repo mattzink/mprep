@@ -1,0 +1,608 @@
+namespace mapping
+
+// Golden tests for the command builder. Every expected argv is derived from
+// the baseline mapping rules.
+
+const IN: str = "/media/movie.mkv"
+const CH: str = "/media/temp_chapters.txt"
+const OUT: str = "/media/movie-1.mkv"
+
+/// One synthetic stream; the positional order is index, kind, codec,
+/// language, channels, profile, codec-long-name, title tag, forced,
+/// hearing-impaired, frames.
+priv fn st(index: u64, kind: str, codec: str, lang: str, channels: u64, profile: str, long: str, title: str, forced: bool, hi: bool, frames: u64) -> StreamInfo {
+    StreamInfo {
+        index: index
+        kind: kind.clone()
+        codec: codec.clone()
+        codec_long: long.clone()
+        profile: profile.clone()
+        width: 0
+        height: 0
+        channels: channels
+        language: lang.clone()
+        title: title.clone()
+        forced: forced
+        hearing_impaired: hi
+        frames: frames
+    }
+}
+
+priv fn an(move streams: Vec<StreamInfo>) -> Analysis {
+    Analysis { streams: streams, format: "matroska,webm", duration_ms: 4000, file: IN, chapters: [], external_srt: [] }
+}
+
+/// True when the builder rejects the mapping — the assertion shape for
+/// failing calls inside tests.
+priv fn rejected(analysis: Analysis, choice: UserMapping) -> bool {
+    let outcome = try { build_command(analysis, choice, IN, CH, 1, OUT, [])?; "ok" } catch { InvalidMapping { .. } => "err" }
+    outcome == "err"
+}
+
+priv fn same(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+test "preview command uses relative names with the chapter placeholder" {
+    let chaptered = Analysis {
+        streams: [
+            st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+            st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        ]
+        format: "matroska,webm"
+        duration_ms: 4000
+        file: "movie.mkv"
+        chapters: [Chapter { title: "Intro", start_ms: 0, end_ms: 2000 }]
+        external_srt: []
+    }
+    let argv = preview_command(chaptered, default_mapping(chaptered))?
+    assert argv[0] == "-y"
+    assert argv[1] == "-i"
+    assert argv[2] == "movie.mkv"
+    assert argv[3] == "-i"
+    assert argv[4] == "temp_chapters.txt"
+    assert argv.contains("-map_chapters") && argv.contains("1")
+    assert argv[argv.len() - 1] == "movie.mkv"
+    let invalid = default_mapping(chaptered)
+    invalid.tracks[0].action = "transcode"
+    let outcome = try { preview_command(chaptered, invalid)?; "ok" } catch { InvalidMapping { .. } => "err" }
+    assert outcome == "err"
+}
+
+test "mp4 output extension targets mov_text subtitles" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 40),
+        st(2, "subtitle", "mov_text", "eng", 0, "", "", "", false, false, 40),
+    ])
+    // Default mapping copies subrip subtitles; an MP4 output cannot carry them
+    // copied.
+    let copied = default_mapping(a)
+    let copy_outcome = try { build_command(a, copied, IN, CH, 1, "/media/movie.mp4", [])?; "ok" } catch { InvalidMapping { .. } => "err" }
+    assert copy_outcome == "err"
+
+    // Transcoding targets mov_text, a mov_text copy stays legal, and external
+    // SRTs encode as mov_text too.
+    let choice = default_mapping(a)
+    choice.tracks[1].action = "transcode"
+    choice.tracks[2].action = "copy"
+    let argv = build_command(a, choice, IN, CH, 1, "/media/movie.mp4", ["/media/movie.srt"])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-c:s:0 mov_text")
+    assert joined.contains("-c:s:1 copy")
+    assert joined.contains("-c:s:2 mov_text")
+
+    let only_video = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let bad_ext = default_mapping(only_video)
+    let ext_outcome = try { build_command(only_video, bad_ext, IN, CH, 1, "/media/movie.avi", [])?; "ok" } catch { InvalidMapping { .. } => "err" }
+    assert ext_outcome == "err"
+
+    let named = default_mapping(only_video)
+    named.output = "custom.mp4"
+    let preview = preview_command(only_video, named)?
+    assert preview[preview.len() - 1] == "custom.mp4"
+    assert output_name_error("/media/movie.mp4") == ""
+    assert output_name_error("/media/movie.mkv") == ""
+    assert output_name_error("/media/movie.avi") == "Output needs an .mkv or .mp4 file name"
+    let plain = preview_command(only_video, default_mapping(only_video))?
+    assert plain[plain.len() - 1] == "/media/movie.mkv"
+}
+
+test "named outputs keep their extension when a counter is inserted" {
+    assert resolve_named_output("", "movie.mp4", ["movie.mp4"]) == "movie-1.mp4"
+    assert resolve_named_output("sub", "movie.mkv", ["movie.mkv", "movie-1.mkv"]) == "sub/movie-2.mkv"
+    assert resolve_named_output("", "movie.mkv", ["other.mkv"]) == "movie.mkv"
+    assert resolve_named_output("", "plainname", ["plainname"]) == "plainname-1"
+}
+
+test "output path defaults beside the input and uses the output override" {
+    let nested = Analysis {
+        streams: []
+        format: "matroska,webm"
+        duration_ms: 4000
+        file: "sub/movie.mkv"
+        chapters: []
+        external_srt: []
+    }
+    let choice = default_mapping(nested)
+    assert output_path(nested, choice) == "sub/movie.mkv"
+    choice.output = "other/out.mkv"
+    assert output_path(nested, choice) == "other/out.mkv"
+    let no_dir = Analysis {
+        streams: []
+        format: "matroska,webm"
+        duration_ms: 4000
+        file: "movie.mkv"
+        chapters: []
+        external_srt: []
+    }
+    assert output_path(no_dir, default_mapping(no_dir)) == "movie.mkv"
+    assert file_dir("sub/movie.mkv") == "sub"
+    assert file_dir("movie.mkv") == ""
+}
+
+test "lookup match output path uses title, year, resolution and first mapped audio" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "truehd", "eng", 6, "Atmos", "", "", false, false, 0),
+        st(2, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+    ])
+    a.streams[0].width = 3840
+    a.streams[0].height = 2160
+    let choice = default_mapping(a)
+    choice.title = "The Matrix"
+    choice.year = "1999"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Dolby TrueHD Atmos 5.1.mkv"
+
+    choice.tracks[1].action = "skip"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p AAC Stereo.mkv"
+
+    choice.tracks[2].track_title = "Commentary"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Commentary.mkv"
+
+    choice.output = "movie.mp4"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Commentary.mp4"
+
+    let lone = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    lone.streams[0].height = 1080
+    let bare = default_mapping(lone)
+    bare.title = "Face/Off"
+    bare.tracks[0].action = "skip"
+    assert matched_output_path(lone, bare) == "Face-Off/Face-Off 1080p.mkv"
+}
+
+test "custom output formats substitute lookup placeholders" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "truehd", "eng", 6, "Atmos", "", "", false, false, 0),
+        st(2, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+    ])
+    a.streams[0].width = 3840
+    a.streams[0].height = 2160
+    let choice = default_mapping(a)
+    choice.title = "The Matrix"
+    choice.year = "1999"
+    let custom = "Movies/<Title> (<Year>)/<Title> - <VRes>p - <Audio>.<Ext>"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mkv"
+    choice.output = "movie.mp4"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mp4"
+    // Substituted values are not re-scanned for placeholders, and unknown
+    // placeholders stay literal when the formatter is called directly.
+    choice.title = "Literal <Year>"
+    assert format_output_path(a, choice, "<Title> <Nope>.<Ext>") == "Literal <Year> <Nope>.mp4"
+}
+
+test "output format validation rejects bad templates" {
+    assert output_format_error("") == "output format must not be empty"
+    assert output_format_error("/abs/<Title>.<Ext>") == "output format must be a relative path"
+    assert output_format_error("../escape/<Title>.<Ext>") == "output format must stay under the media root"
+    assert output_format_error("<Title>/<Titl>.<Ext>") == "unknown placeholder <Titl>"
+    assert output_format_error("<Title>/<Ext") == "output format has an unclosed placeholder"
+    assert output_format_error("<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>") == ""
+}
+
+test "default mapping handles a basic English movie" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "aac", "fre", 2, "", "", "", false, false, 0),
+        st(3, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 40),
+    ])
+    let argv = build_command(a, default_mapping(a), IN, CH, 11, OUT, ["/media/movie.srt", "/media/movie.forced.srt"])?
+    let expected: Vec<str> = [
+        "-y", "-i", "/media/movie.mkv", "-i", "/media/temp_chapters.txt",
+        "-i", "/media/movie.srt", "-i", "/media/movie.forced.srt",
+        "-map", "0:0",
+        "-map", "0:1",
+        "-map", "0:3", "-c:s:0", "copy",
+        "-map", "2:0", "-c:s:1", "srt",
+        "-map", "3:0", "-c:s:2", "srt",
+        "-map_chapters", "1",
+        "-map_metadata:g", "-1", "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1", "-map_metadata:s:s", "-1",
+        "-metadata", "title=movie",
+        "-c:a:0", "copy", "-metadata:s:1", "language=eng", "-metadata:s:1", "title=AAC Stereo",
+        "-metadata:s:2", "language=eng", "-metadata:s:2", "title=English", "-disposition:s:2", "0",
+        "-metadata:s:3", "language=eng", "-metadata:s:3", "title=English", "-disposition:s:3", "0",
+        "-metadata:s:4", "language=eng", "-metadata:s:4", "title=English (Forced)", "-disposition:s:4", "forced",
+        "-c:v", "copy", "/media/movie-1.mkv",
+    ]
+    assert same(argv, expected)
+}
+
+test "language tags follow the track's own language unless overridden" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "aac", "fre", 2, "", "", "", false, false, 0),
+    ])
+    // The gate skips the fre track by default; unmute it and the builder
+    // writes the track's own language — the baseline's hardcoded eng is a
+    // deliberate deviation. An override wins over both.
+    let unmuted = default_mapping(a)
+    unmuted.tracks[2].action = "copy"
+    let argv = build_command(a, unmuted, IN, CH, 1, OUT, [])?
+    assert argv.contains("language=eng") && argv.contains("language=fre")
+    let over = default_mapping(a)
+    over.tracks[1].language = "ger"
+    let argv2 = build_command(a, over, IN, CH, 1, OUT, [])?
+    assert argv2.contains("language=ger") && !argv2.contains("language=eng")
+}
+
+test "pcm audio transcodes under the E-AC-3 bitrate rule" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "pcm_bluray", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "pcm", "eng", 6, "", "", "", false, false, 0),
+    ])
+    let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, [])?
+    let expected: Vec<str> = [
+        "-y", "-i", "/media/movie.mkv", "-i", "/media/temp_chapters.txt",
+        "-map", "0:0", "-map", "0:1", "-map", "0:2",
+        "-map_chapters", "-1",
+        "-map_metadata:g", "-1", "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1", "-map_metadata:s:s", "-1",
+        "-metadata", "title=movie",
+        "-c:a:0", "eac3", "-b:a:0", "256k", "-metadata:s:1", "language=eng", "-metadata:s:1", "title=Dolby Digital+ Stereo",
+        "-c:a:1", "eac3", "-b:a:1", "768k", "-metadata:s:2", "language=eng", "-metadata:s:2", "title=Dolby Digital+ 5.1",
+        "-c:v", "copy", "/media/movie-1.mkv",
+    ]
+    assert same(argv, expected)
+}
+
+test "flac audio transcodes to eac3 by default like pcm" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "flac", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "flac", "eng", 6, "", "", "", false, false, 0),
+        st(3, "audio", "flac", "fre", 2, "", "", "", false, false, 0),
+    ])
+    let choice = default_mapping(a)
+    assert choice.tracks[1].action == "transcode"
+    assert choice.tracks[2].action == "transcode"
+    assert choice.tracks[3].action == "skip"
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-c:a:0 eac3 -b:a:0 256k -metadata:s:1 language=eng -metadata:s:1 title=Dolby Digital+ Stereo")
+    assert joined.contains("-c:a:1 eac3 -b:a:1 768k -metadata:s:2 language=eng -metadata:s:2 title=Dolby Digital+ 5.1")
+
+    // Manually copying a FLAC stream keeps its FLAC lossless title.
+    let copied = default_mapping(a)
+    copied.tracks[1].action = "copy"
+    let copy_argv = build_command(a, copied, IN, CH, 1, OUT, [])?
+    let copy_joined = std.text.join(copy_argv, " ")
+    assert copy_joined.contains("-c:a:0 copy -metadata:s:1 language=eng -metadata:s:1 title=FLAC Lossless Stereo")
+}
+
+test "text subtitles transcode to srt and others copy" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "mov_text", "eng", 0, "", "", "", false, false, 40),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 40),
+        st(3, "subtitle", "dvd_subtitle", "und", 0, "", "", "", false, false, 0),
+    ])
+    let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, [])?
+    assert argv.contains("-c:s:0") && argv.contains("srt")
+    assert argv.contains("-map") && argv.contains("0:1")
+    // The subrip track copies at subtitle output 1, the dvd_subtitle at 2.
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-map 0:2 -c:s:1 copy")
+    assert joined.contains("-map 0:3 -c:s:2 copy")
+}
+
+test "subtitle titles follow dispositions and tag text" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", true, false, 40),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, true, 40),
+        st(3, "subtitle", "subrip", "eng", 0, "", "", "Forced Notes", false, false, 40),
+        st(4, "subtitle", "subrip", "eng", 0, "", "", "English CC", false, false, 40),
+        st(5, "subtitle", "subrip", "eng", 0, "", "", "Plain", false, false, 40),
+    ])
+    let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:1 title=English (Forced) -disposition:s:1 forced")
+    assert joined.contains("-metadata:s:2 title=English SDH -disposition:s:2 0")
+    assert joined.contains("-metadata:s:3 title=English (Forced) -disposition:s:3 forced")
+    assert joined.contains("-metadata:s:4 title=English SDH -disposition:s:4 0")
+    assert joined.contains("-metadata:s:5 title=English -disposition:s:5 0")
+}
+
+test "the frame heuristic marks a larger second subtitle SDH" {
+    let bigger = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 100),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 200),
+    ])
+    let argv_bigger = build_command(bigger, default_mapping(bigger), IN, CH, 1, OUT, [])?
+    assert std.text.join(argv_bigger, " ").contains("-metadata:s:2 title=English SDH")
+
+    let smaller = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 200),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 100),
+    ])
+    let argv_smaller = build_command(smaller, default_mapping(smaller), IN, CH, 1, OUT, [])?
+    assert std.text.join(argv_smaller, " ").contains("-metadata:s:2 title=English")
+
+    // A first subtitle with no frame count disables the heuristic entirely.
+    let unknown = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 0),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 500),
+    ])
+    let argv_unknown = build_command(unknown, default_mapping(unknown), IN, CH, 1, OUT, [])?
+    assert std.text.join(argv_unknown, " ").contains("-metadata:s:2 title=English")
+}
+
+test "the audio title table covers every codec branch" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "truehd", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "eac3", "eng", 2, "", "", "", false, false, 0),
+        st(3, "audio", "ac3", "eng", 2, "", "", "", false, false, 0),
+        st(4, "audio", "dts", "eng", 2, "HD MA", "", "", false, false, 0),
+        st(5, "audio", "dts", "eng", 2, "HD HRA", "", "", false, false, 0),
+        st(6, "audio", "dts", "eng", 2, "", "DTS High Resolution Audio", "", false, false, 0),
+        st(7, "audio", "dts", "eng", 2, "DTS-X", "", "", false, false, 0),
+        st(8, "audio", "dts", "eng", 2, "", "", "", false, false, 0),
+        st(9, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(10, "audio", "alac", "eng", 2, "", "", "", false, false, 0),
+        st(11, "audio", "flac", "eng", 2, "", "", "", false, false, 0),
+        st(12, "audio", "opus", "eng", 2, "", "", "", false, false, 0),
+        st(13, "audio", "aac", "eng", 2, "Dolby Atmos", "", "", false, false, 0),
+        st(14, "audio", "truehd", "eng", 1, "", "", "", false, false, 0),
+        st(15, "audio", "ac3", "eng", 8, "", "", "", false, false, 0),
+        st(16, "audio", "aac", "eng", 3, "", "", "", false, false, 0),
+    ])
+    // Keep the FLAC row on Copy here so its input-codec title branch is
+    // covered; the default mapping transcodes FLAC to E-AC-3.
+    let table = default_mapping(a)
+    table.tracks[11].action = "copy"
+    let argv = build_command(a, table, IN, CH, 1, OUT, [])?
+    assert argv.contains("title=Dolby TrueHD Stereo")
+    assert argv.contains("title=Dolby Digital+ Stereo")
+    assert argv.contains("title=Dolby Digital Stereo")
+    assert argv.contains("title=DTS-HD Master Audio Stereo")
+    assert argv.contains("title=DTS-HD High Resolution Stereo")
+    assert argv.contains("title=DTS:X Stereo")
+    assert argv.contains("title=DTS Stereo")
+    assert argv.contains("title=AAC Stereo")
+    assert argv.contains("title=ALAC Lossless Stereo")
+    assert argv.contains("title=FLAC Lossless Stereo")
+    assert argv.contains("title=English Audio Stereo")
+    assert argv.contains("title=AAC Atmos Stereo")
+    assert argv.contains("title=Dolby TrueHD Mono")
+    assert argv.contains("title=Dolby Digital 7.1")
+    // Three channels get no designation at all: the bare token, exact.
+    assert argv.contains("title=AAC")
+}
+
+test "chapter mapping follows the two-line rule" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let many = build_command(a, default_mapping(a), IN, CH, 3, OUT, [])?
+    let joined_many = std.text.join(many, " ")
+    assert joined_many.contains("-map_chapters 1")
+    let few = build_command(a, default_mapping(a), IN, CH, 2, OUT, [])?
+    let joined_few = std.text.join(few, " ")
+    assert joined_few.contains("-map_chapters -1")
+    assert !joined_few.contains("-map_chapters 1")
+}
+
+test "external srt names drive title and disposition heuristics" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, ["movie.srt", "movie.forced.srt", "movie.sdh.srt", "movie.cc.srt", "Movie.FORCED.SRT"])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:1 title=English -disposition:s:1 0")
+    assert joined.contains("-metadata:s:2 title=English (Forced) -disposition:s:2 forced")
+    assert joined.contains("-metadata:s:3 title=English SDH -disposition:s:3 0")
+    assert joined.contains("-metadata:s:4 title=English SDH -disposition:s:4 0")
+    // Names are lowercased before the heuristics.
+    assert joined.contains("-metadata:s:5 title=English (Forced) -disposition:s:5 forced")
+}
+
+test "non-English and non-media streams are skipped" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "fre", 2, "", "", "", false, false, 0),
+        st(2, "audio", "aac", "und", 2, "", "", "", false, false, 0),
+        st(3, "audio", "aac", "", 2, "", "", "", false, false, 0),
+        st(4, "subtitle", "subrip", "fre", 0, "", "", "", false, false, 40),
+        st(5, "subtitle", "subrip", "und", 0, "", "", "", false, false, 40),
+        st(6, "data", "ttf", "und", 0, "", "", "", false, false, 0),
+    ])
+    let argv = build_command(a, default_mapping(a), IN, CH, 1, OUT, [])?
+    assert !argv.contains("0:1")
+    assert !argv.contains("0:4")
+    assert !argv.contains("0:6")
+    assert argv.contains("0:2")
+    assert argv.contains("0:3")
+    assert argv.contains("0:5")
+}
+
+test "audio presets set codec and fixed bitrates" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(2, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(3, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+    ])
+    let choice = UserMapping {
+        tracks: [
+            TrackChoice { index: 0, action: "copy", preset: "" },
+            TrackChoice { index: 1, action: "transcode", preset: "aac" },
+            TrackChoice { index: 2, action: "transcode", preset: "opus" },
+            TrackChoice { index: 3, action: "transcode", preset: "eac3" },
+        ]
+        title: ""
+        year: ""
+        comment: ""
+    }
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-c:a:0 aac -b:a:0 256k")
+    assert joined.contains("-c:a:1 opus -b:a:1 192k")
+    assert joined.contains("-c:a:2 eac3 -b:a:2 640k")
+}
+
+test "video skip drops the video map, the tail and the slot" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+    ])
+    let choice = UserMapping {
+        tracks: [
+            TrackChoice { index: 0, action: "skip", preset: "" },
+            TrackChoice { index: 1, action: "copy", preset: "" },
+        ]
+        title: ""
+        year: ""
+        comment: ""
+    }
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert !argv.contains("0:0")
+    assert !joined.contains("-c:v")
+    // With no video in the output the first audio owns slot 0.
+    assert joined.contains("-c:a:0 copy -metadata:s:0 language=eng")
+}
+
+test "invalid mappings are rejected" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let video_transcode = UserMapping { tracks: [TrackChoice { index: 0, action: "transcode", preset: "" }], title: "", year: "", comment: "" }
+    assert rejected(a, video_transcode)
+
+    let bad_preset = UserMapping { tracks: [TrackChoice { index: 0, action: "transcode", preset: "mp3" }], title: "", year: "", comment: "" }
+    assert rejected(a, bad_preset)
+
+    let unknown_index = UserMapping { tracks: [TrackChoice { index: 9, action: "copy", preset: "" }], title: "", year: "", comment: "" }
+    assert rejected(a, unknown_index)
+
+    let duplicate = UserMapping {
+        tracks: [TrackChoice { index: 0, action: "copy", preset: "" }, TrackChoice { index: 0, action: "skip", preset: "" }]
+        title: ""
+        year: ""
+        comment: ""
+    }
+    assert rejected(a, duplicate)
+
+    let data_copy = UserMapping { tracks: [TrackChoice { index: 0, action: "copy", preset: "" }], title: "", year: "", comment: "" }
+    let with_data = an([st(0, "data", "ttf", "und", 0, "", "", "", false, false, 0)])
+    assert rejected(with_data, data_copy)
+
+    let valid = UserMapping { tracks: [TrackChoice { index: 0, action: "copy", preset: "" }], title: "", year: "", comment: "" }
+    let outcome = try { build_command(a, valid, IN, CH, 1, OUT, [])?; "ok" } catch { InvalidMapping { .. } => "err" }
+    assert outcome == "ok"
+}
+
+test "output resolution counts collisions" {
+    assert resolve_output("dir", "movie", []) == "dir/movie.mkv"
+    assert resolve_output("dir", "movie", ["movie.mkv"]) == "dir/movie-1.mkv"
+    assert resolve_output("dir", "movie", ["movie.mkv", "movie-1.mkv"]) == "dir/movie-2.mkv"
+    assert resolve_output("dir", "movie", ["movie-1.mkv"]) == "dir/movie.mkv"
+}
+
+test "metadata flags carry title, year and comment" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let choice = UserMapping { tracks: [], title: "The Movie", year: "1999", comment: "hi" }
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata title=The Movie")
+    assert joined.contains("-metadata DATE_RELEASED=1999")
+    assert joined.contains("-metadata COMMENT=hi")
+
+    let default_title = build_command(a, default_mapping(a), IN, CH, 1, OUT, [])?
+    assert std.text.join(default_title, " ").contains("-metadata title=movie")
+}
+
+test "path helpers and line counting" {
+    assert file_basename("/a/b/c.mkv") == "c.mkv"
+    assert file_basename("c.mkv") == "c.mkv"
+    assert file_stem("/a/movie.mkv") == "movie"
+    assert file_stem("a.b.mkv") == "a.b"
+    assert file_stem(".hidden") == ".hidden"
+    assert file_stem("noext") == "noext"
+    assert count_lines("a\nb\nc") == 3
+    assert count_lines("a") == 1
+}
+
+test "track title overrides replace the computed titles" {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "aac", "eng", 2, "", "", "", false, false, 0),
+        st(2, "subtitle", "subrip", "eng", 0, "", "", "", false, false, 40),
+    ])
+    let choice = UserMapping {
+        tracks: [
+            TrackChoice { index: 0, action: "copy", preset: "" },
+            TrackChoice { index: 1, action: "copy", preset: "", track_title: "Commentary" },
+            TrackChoice { index: 2, action: "copy", preset: "", track_title: "English commentary" },
+        ],
+        title: "", year: "", comment: "",
+    }
+    let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
+    let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:1 title=Commentary")
+    assert joined.contains("-metadata:s:2 title=English commentary")
+
+    // Empty overrides keep the computed titles.
+    let empty = UserMapping {
+        tracks: [
+            TrackChoice { index: 0, action: "copy", preset: "" },
+            TrackChoice { index: 1, action: "copy", preset: "" },
+            TrackChoice { index: 2, action: "copy", preset: "" },
+        ],
+        title: "", year: "", comment: "",
+    }
+    let base = std.text.join(build_command(a, empty, IN, CH, 1, OUT, [])?, " ")
+    assert base.contains("-metadata:s:1 title=AAC Stereo")
+    assert base.contains("-metadata:s:2 title=English")
+}
+
+test "skipped external srt files drop from inputs, maps and tagging" {
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let choice = UserMapping {
+        tracks: [TrackChoice { index: 0, action: "copy", preset: "" }],
+        title: "", year: "", comment: "",
+        skip_srts: ["/media/movie.srt"],
+    }
+    let argv = build_command(a, choice, IN, CH, 1, OUT, ["/media/movie.srt", "/media/movie.forced.srt"])?
+    let expected: Vec<str> = [
+        "-y", "-i", "/media/movie.mkv", "-i", "/media/temp_chapters.txt",
+        "-i", "/media/movie.forced.srt",
+        "-map", "0:0",
+        "-map", "2:0", "-c:s:0", "srt",
+        "-map_chapters", "-1",
+        "-map_metadata:g", "-1", "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1", "-map_metadata:s:s", "-1",
+        "-metadata", "title=movie",
+        "-metadata:s:1", "language=eng", "-metadata:s:1", "title=English (Forced)", "-disposition:s:1", "forced",
+        "-c:v", "copy", "/media/movie-1.mkv",
+    ]
+    assert same(argv, expected)
+}

@@ -1,0 +1,104 @@
+namespace mapping
+
+/// Trimmed ffprobe shape: one video, two audios (eng + fre), one forced
+/// subtitle, string duration like ffprobe emits.
+const PROBE: str = """
+{"streams":[{"index":0,"codec_name":"h264","codec_type":"video","codec_long_name":"H.264","width":320,"height":240,"nb_frames":"60","tags":{},"disposition":{"forced":0}},{"index":1,"codec_name":"aac","codec_type":"audio","channels":2,"nb_frames":240,"tags":{"language":"eng"},"disposition":{"forced":0,"hearing_impaired":0}},{"index":2,"codec_name":"aac","codec_type":"audio","channels":2,"tags":{"language":"fre"},"disposition":{}},{"index":3,"codec_name":"srt","codec_type":"subtitle","tags":{"language":"eng"},"disposition":{"forced":1,"hearing_impaired":0}}],"format":{"format_name":"matroska,webm","duration":"4.000000"}}
+"""
+
+/// Same probe with container-level tags: the read-only mirror reads them.
+const PROBE_TAGS: str = """
+{"streams":[{"index":0,"codec_name":"h264","codec_type":"video","tags":{},"disposition":{}}],"format":{"format_name":"matroska,webm","duration":"4.000000","tags":{"TITLE":"My Movie","DATE_RELEASED":"2021","COMMENT":"note"}}}
+"""
+
+/// MP4-style tag names: the first candidate key that carries a value wins.
+const PROBE_MP4_TAGS: str = """
+{"streams":[{"index":0,"codec_name":"h264","codec_type":"video","tags":{},"disposition":{}}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"4.000000","tags":{"©day":"1999","©cmt":"hello"}}}
+"""
+
+const CHAPTERS: str = """
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=2000
+title=Intro
+[CHAPTER]
+TIMEBASE=1/1000
+START=2000
+END=4000
+title=End
+"""
+
+test "probe streams carry kind, codec, language and dispositions" {
+    let probe = parse_probe(PROBE)?
+    assert probe.streams.len() == 4
+    assert probe.streams[0].kind == "video"
+    assert probe.streams[0].width == 320
+    // MP4 reports nb_frames as a string, Matroska as a number; both parse.
+    assert probe.streams[0].frames == 60
+    assert probe.streams[1].frames == 240
+    assert probe.streams[1].language == "eng"
+    assert probe.streams[2].language == "fre"
+    assert probe.streams[3].forced
+    assert !probe.streams[3].hearing_impaired
+    assert probe.format == "matroska,webm"
+    assert probe.duration_ms == 4000
+}
+
+test "missing language tags read as und" {
+    let probe = parse_probe(PROBE)?
+    assert probe.streams[0].language == "und"
+}
+
+test "container tags feed the read-only input mirror" {
+    let probe = parse_probe(PROBE_TAGS)?
+    assert probe.input_title == "My Movie"
+    assert probe.input_year == "2021"
+    assert probe.input_comment == "note"
+    let mp4 = parse_probe(PROBE_MP4_TAGS)?
+    assert mp4.input_title == ""
+    assert mp4.input_year == "1999"
+    assert mp4.input_comment == "hello"
+    let bare = parse_probe(PROBE)?
+    assert bare.input_title == "" && bare.input_year == "" && bare.input_comment == ""
+}
+
+test "chapter cleaning keeps structure and drops per-stream noise" {
+    let raw = ";FFMETADATA1\ntitle=noise\n[STREAM]\nindex=0\nTITLE=JUNK\n${CHAPTERS}"
+    let clean = clean_chapters(raw)
+    assert clean.contains("[CHAPTER]")
+    assert clean.contains("title=Intro")
+    assert !clean.contains("index=0")
+    assert !clean.contains("TITLE=JUNK")
+}
+
+test "chapters parse to millisecond ranges" {
+    let chapters = parse_chapters(clean_chapters(CHAPTERS))?
+    assert chapters.len() == 2
+    assert chapters[0].title == "Intro"
+    assert chapters[0].start_ms == 0
+    assert chapters[0].end_ms == 2000
+    assert chapters[1].title == "End"
+    assert chapters[1].start_ms == 2000
+    assert chapters[1].end_ms == 4000
+}
+
+test "external subtitle picks are case-sensitive srt names" {
+    let picks = pick_external_srts(["movie.srt", "notes.txt", "a.forced.srt"])
+    assert picks.len() == 2
+}
+
+test "media listing filter covers video containers" {
+    assert is_media_file("Movie.MKV")
+    assert is_media_file("clip.mp4")
+    assert !is_media_file("notes.txt")
+    assert !is_media_file("poster.jpg")
+}
+
+test "path containment rejects traversal and absolutes" {
+    assert resolve_under("root", "../x.mkv") is .None
+    assert resolve_under("root", "/etc/passwd") is .None
+    assert resolve_under("root", "") is .None
+    assert (resolve_under("root", "sub/m.mkv") ?? "") == "root/sub/m.mkv"
+}

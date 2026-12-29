@@ -1,0 +1,32 @@
+name: CI
+
+# Fast feedback on every push and PR, with no release side effects — releases
+# ride the scheduled workflow (release.yml), so pushes can't flood the feed.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux:
+    name: Build, Test, Acceptance
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - run: mise trust
+      - run: mise install
+
+      - run: mise run setup
+      - run: mise run build
+      - run: mise run test
+
+      # The synthetic fixtures live under git-ignored tmp/; regenerate them
+      # before the harnesses that consume them.
+      - run: mise run fixtures
+      - run: mise run acceptance

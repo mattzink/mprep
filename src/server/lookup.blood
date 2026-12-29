@@ -1,0 +1,485 @@
+/// Online title lookup: Wikipedia search (keyless) for film candidates,
+/// ranked fuzzily against the embedded title tag and the file name, with the
+/// release year and synopsis pulled from the page's intro extract. Parsing,
+/// cleaning and ranking are pure; only the two HTTP fetches take the injected
+/// `http.Client` capability.
+namespace server
+
+@derive(std.Json)
+pub struct LookupRequest {
+    /// The input's embedded title tag (may be empty).
+    pub title: str
+    /// The input's file name under the media root.
+    pub file: str
+}
+
+@derive(std.Json)
+pub struct LookupMatch {
+    pub title: str
+    pub year: str
+    pub comment: str
+}
+
+@derive(std.Json)
+pub struct LookupReply {
+    pub ok: bool
+    pub matches: Vec<LookupMatch>
+    pub error: str
+}
+
+pub struct SearchHit {
+    pub title: str
+    pub description: str
+}
+
+pub struct LookupPage {
+    pub title: str
+    pub description: str
+    pub extract: str
+}
+
+const WIKI_SEARCH_URL: str = "https://en.wikipedia.org/w/rest.php/v1/search/page?q="
+const WIKI_EXTRACTS_URL: str = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts&exintro=1&explaintext=1&titles="
+const WIKI_UA: str = "mprep/0.1 (local media prep tool)"
+const LOOKUP_LIMIT: u64 = 5
+
+priv fn is_junk(tok: str) -> bool {
+    let t = std.text.lower(tok)
+    t == "480p" || t == "576p" || t == "720p" || t == "1080p" || t == "1440p"
+        || t == "2160p" || t == "4320p" || t == "4k" || t == "8k"
+        || t == "bluray" || t == "blu-ray" || t == "brrip" || t == "bdrip"
+        || t == "webrip" || t == "web" || t == "web-dl" || t == "webdl"
+        || t == "hdtv" || t == "dvdrip" || t == "hdrip" || t == "remux"
+        || t == "x264" || t == "x265" || t == "h264" || t == "h265" || t == "hevc" || t == "avc"
+        || t == "xvid" || t == "divx" || t == "aac" || t == "ac3" || t == "eac3"
+        || t == "dts" || t == "dtshd" || t == "truehd" || t == "atmos"
+        || t == "hdr" || t == "hdr10" || t == "dv" || t == "10bit" || t == "8bit"
+        || t == "proper" || t == "repack" || t == "extended" || t == "unrated"
+        || t == "directors" || t == "director" || t == "cut" || t == "edition"
+        || t == "version" || t == "remastered" || t == "imax"
+        || t == "dual" || t == "multi" || t == "subs"
+        || t == "sub" || t == "amzn" || t == "nf" || t == "hulu"
+}
+
+// Splits open text into lowercase tokens, dropping punctuation separators.
+priv fn text_tokens(text: str) -> Vec<str> {
+    let s = std.text.lower(text)
+    for sep in [".", "_", "-", ":", "'", ",", "!", "?", "(", ")", "[", "]", "{", "}", "/", "\\", "&", "\"", ";", "+"] {
+        s = std.text.replace(s, sep, " ")
+    }
+    std.text.split_whitespace(s)
+}
+
+pub fn is_year_token(tok: str) -> bool {
+    if tok.len() != 4 {
+        return false
+    }
+    let y = try { std.text.parse_u64(tok)? } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    y >= 1900 && y <= 2099
+}
+
+// A searchable title from open text (an embedded tag or a file stem):
+// release tags and year markers stripped; year-shaped titles ("1917") stay.
+pub fn clean_title_text(text: str) -> str {
+    let kept: Vec<str> = []
+    let tokens = text_tokens(text)
+    for i in 0..tokens.len() {
+        if !is_junk(tokens[i]) {
+            kept.push(tokens[i].clone())
+        }
+    }
+    let words: Vec<str> = []
+    for i in 0..kept.len() {
+        if !is_year_token(kept[i]) {
+            words.push(kept[i].clone())
+        }
+    }
+    if words.len() == 0 {
+        return std.text.join(kept, " ")
+    }
+    std.text.join(words, " ")
+}
+
+pub fn clean_file_title(file: str) -> str {
+    clean_title_text(mapping.file_stem(file))
+}
+
+// The first year-shaped token in open text, unless the whole text is just a
+// year-shaped title.
+pub fn year_in_text(text: str) -> str {
+    let tokens = text_tokens(text)
+    let non_year = 0u64
+    let year = ""
+    for i in 0..tokens.len() {
+        if is_junk(tokens[i]) {
+            continue
+        }
+        if is_year_token(tokens[i]) {
+            if year.len() == 0 {
+                year = tokens[i].clone()
+            }
+        } else {
+            non_year += 1
+        }
+    }
+    if non_year == 0 {
+        return ""
+    }
+    year
+}
+
+pub fn file_year(file: str) -> str {
+    year_in_text(mapping.file_stem(file))
+}
+
+priv fn with_year(query: str, year: str) -> str {
+    if year.len() > 0 && !query.contains(year) {
+        "${query} ${year}"
+    } else {
+        query.clone()
+    }
+}
+
+// Search queries in priority order: the cleaned title tag first when it
+// says something, then the cleaned file name when it differs. Both are
+// checked against the release tags so a dirty tag cannot poison the query.
+pub fn lookup_queries(title: str, file: str) -> Vec<str> {
+    let clean_t = clean_title_text(title)
+    let clean_f = clean_file_title(file)
+    let file_y = file_year(file)
+    let year = if file_y.len() > 0 { file_y } else { year_in_text(title) }
+    let out: Vec<str> = []
+    if clean_t.len() > 0 {
+        out.push(with_year(clean_t, year))
+    }
+    if clean_f.len() > 0 && clean_f != clean_t {
+        let q = with_year(clean_f, year)
+        if !out.contains(q) {
+            out.push(q)
+        }
+    }
+    out
+}
+
+pub fn search_url(query: str) -> str {
+    let enc: str = ""
+    std.url.encode_component(mut enc, query)
+    "${WIKI_SEARCH_URL}${enc}&limit=8"
+}
+
+pub fn extracts_url(titles: Vec<str>) -> str {
+    let enc: str = ""
+    std.url.encode_component(mut enc, std.text.join(titles, "|"))
+    "${WIKI_EXTRACTS_URL}${enc}"
+}
+
+pub fn parse_search_hits(json: str) -> Vec<SearchHit> fails { std.json.Bad } {
+    let out: Vec<SearchHit> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(json))
+    let arr = root.field("pages")?
+    let item = arr.next_elem()?
+    loop {
+        let .Some(cur) = item else { break }
+        let title = cur.opt_str("title")? ?? ""
+        let description = cur.opt_str("description")? ?? ""
+        if title.len() > 0 {
+            out.push(SearchHit { title: title, description: description })
+        }
+        item = arr.next_elem()?
+    }
+    out
+}
+
+pub fn parse_extracts(json: str) -> Vec<LookupPage> fails { std.json.Bad } {
+    let out: Vec<LookupPage> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(json))
+    let arr = root.field("query")?.field("pages")?
+    let item = arr.next_elem()?
+    loop {
+        let .Some(cur) = item else { break }
+        let title = cur.opt_str("title")? ?? ""
+        let extract = cur.opt_str("extract")? ?? ""
+        if title.len() > 0 {
+            out.push(LookupPage { title: title, description: "", extract: extract })
+        }
+        item = arr.next_elem()?
+    }
+    out
+}
+
+pub fn merge_hits(hits: Vec<SearchHit>, extracts: Vec<LookupPage>) -> Vec<LookupPage> {
+    let out: Vec<LookupPage> = []
+    for i in 0..hits.len() {
+        let title = hits[i].title.clone()
+        let description = hits[i].description.clone()
+        let extract = ""
+        for j in 0..extracts.len() {
+            if extracts[j].title == title {
+                extract = extracts[j].extract.clone()
+            }
+        }
+        out.push(LookupPage { title: title, description: description, extract: extract })
+    }
+    out
+}
+
+priv fn normalize(s: str) -> str {
+    let out = std.text.lower(s)
+    for sep in [".", "_", "-", ":", "'", ",", "!", "?", "(", ")", "[", "]", "/", "&", "\"", ";"] {
+        out = std.text.replace(out, sep, " ")
+    }
+    std.text.join(std.text.split_whitespace(out), " ")
+}
+
+// Integer similarity 0..100: best of character edit distance and token
+// overlap, with a boost when one normalized name contains the other.
+priv fn name_score(a: str, b: str) -> u64 {
+    let na = normalize(a)
+    let nb = normalize(b)
+    if na.len() == 0 || nb.len() == 0 {
+        return 0
+    }
+    if na == nb {
+        return 100
+    }
+    let maxlen = if na.len() > nb.len() { na.len() } else { nb.len() }
+    let dist = std.text.damerau_levenshtein(na, nb, maxlen) ?? maxlen
+    let char_score = if dist >= maxlen { 0 } else { ((maxlen - dist) * 100) / maxlen }
+    let ta = std.text.split_whitespace(na)
+    let tb = std.text.split_whitespace(nb)
+    let shared = 0u64
+    for i in 0..ta.len() {
+        for j in 0..tb.len() {
+            if ta[i] == tb[j] {
+                shared += 1
+                break
+            }
+        }
+    }
+    let token_score = if shared == 0 {
+        0
+    } else {
+        let union = ta.len() + tb.len() - shared
+        if union == 0 { 0 } else { (shared * 100) / union }
+    }
+    let initial = if char_score > token_score { char_score } else { token_score }
+    if na.contains(nb) || nb.contains(na) {
+        if initial < 85 { 85 } else { initial }
+    } else {
+        initial
+    }
+}
+
+pub fn first_year(text: str) -> str {
+    let tokens = std.text.split_whitespace(text)
+    for i in 0..tokens.len() {
+        let tok = tokens[i]
+        let start = 0u64
+        let in_run = false
+        for k in 0..tok.len() {
+            let b = std.text.byte(tok, k)
+            let digit = b >= 48u8 && b <= 57u8
+            if digit && !in_run {
+                start = k
+                in_run = true
+            } else if !digit && in_run {
+                let run = tok[start..k]
+                if is_year_token(run) {
+                    return run.clone()
+                }
+                in_run = false
+            }
+        }
+        if in_run {
+            let run = tok[start..tok.len()]
+            if is_year_token(run) {
+                return run.clone()
+            }
+        }
+    }
+    ""
+}
+
+pub fn synopsis(extract: str, description: str) -> str {
+    let parts = std.text.split(extract, "\n")
+    let para = if parts.len() > 0 { std.text.trim(parts[0]) } else { "" }
+    if para.len() > 0 {
+        para
+    } else {
+        std.text.trim(description)
+    }
+}
+
+priv fn year_of(description: str, extract: str) -> str {
+    let y = first_year(description)
+    if y.len() > 0 {
+        return y
+    }
+    first_year(extract)
+}
+
+// Film candidates are picked by the short description ("1999 film by the
+// Wachowskis"); only a missing description falls back to the intro's opening
+// words, so a character or soundtrack page that merely mentions a film is not
+// mistaken for one.
+priv fn looks_like_film(p: LookupPage) -> bool {
+    let d = std.text.lower(p.description)
+    if d.len() > 0 {
+        return d.contains("film") || d.contains("movie") || d.contains("cinema")
+    }
+    let words = std.text.split_whitespace(std.text.lower(p.extract))
+    let n = if words.len() > 30 { 30 } else { words.len() }
+    let head: Vec<str> = []
+    for i in 0..n {
+        head.push(words[i].clone())
+    }
+    let intro = std.text.join(head, " ")
+    intro.contains("film") || intro.contains("movie")
+}
+
+priv fn rank_pool(title: str, file: str, pages: Vec<LookupPage>, films_only: bool) -> Vec<LookupMatch> {
+    let file_title = clean_file_title(file)
+    let year_hint = file_year(file)
+    let films: Vec<(u64, LookupMatch)> = []
+    let others: Vec<(u64, LookupMatch)> = []
+    for i in 0..pages.len() {
+        let p = pages[i]
+        let title_score = name_score(p.title, title)
+        let file_score = name_score(p.title, file_title)
+        let score = if title_score > file_score { title_score } else { file_score }
+        let y = year_of(p.description, p.extract)
+        if year_hint.len() > 0 && y == year_hint {
+            score += 15
+        }
+        if score > 100 {
+            score = 100
+        }
+        if score < 25 {
+            continue
+        }
+        let shot = LookupMatch {
+            title: clean_match_title(p.title)
+            year: y
+            comment: synopsis(p.extract, p.description)
+        }
+        if looks_like_film(p) {
+            films.push((score, shot))
+        } else {
+            others.push((score, shot))
+        }
+    }
+    let use_films = if films_only { true } else { films.len() > 0 }
+    let pool = if use_films { films } else { others }
+    pool.sort_by(|a: (u64, LookupMatch), b: (u64, LookupMatch)| -> std.Ordering {
+        b.0.cmp(a.0)
+    })
+    let out: Vec<LookupMatch> = []
+    let n = if pool.len() > LOOKUP_LIMIT { LOOKUP_LIMIT } else { pool.len() }
+    for i in 0..n {
+        let m = pool[i].1
+        out.push(LookupMatch { title: m.title.clone(), year: m.year.clone(), comment: m.comment.clone() })
+    }
+    out
+}
+
+// Strips a trailing Wikipedia disambiguator that only names the medium
+// ("(film)", "(1988 film)") so the filled title is the film's own name.
+pub fn clean_match_title(title: str) -> str {
+    if !title.ends_with(")") {
+        return title.clone()
+    }
+    let open = try { std.text.rfind(title, "(")? } catch {
+        std.NotFound { .. } => return title.clone()
+    }
+    if open == 0 {
+        return title.clone()
+    }
+    let suffix = std.text.lower(title[open..title.len()])
+    if suffix.contains("film") || suffix.contains("movie") || suffix.contains("cinema") {
+        let prefix = std.text.trim(title[0..open])
+        if prefix.len() > 0 {
+            return prefix
+        }
+    }
+    title.clone()
+}
+
+pub fn rank_matches(title: str, file: str, pages: Vec<LookupPage>) -> Vec<LookupMatch> {
+    rank_pool(title, file, pages, false)
+}
+
+pub fn rank_films(title: str, file: str, pages: Vec<LookupPage>) -> Vec<LookupMatch> {
+    rank_pool(title, file, pages, true)
+}
+
+priv fn wiki_fetch(url: str) -> str needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.get(url)
+        .with_header("User-Agent", WIKI_UA)?
+        .with_timeout(http.ClientTimeout { total_ms: 8000 })
+        .with_max_response_bytes(1024 * 1024)
+    let resp = http.Client.execute(req)?.filter_status_ok()?
+    resp.text()?
+}
+
+priv fn fetch_failure(status: u16) -> LookupReply {
+    if status == 429u16 {
+        LookupReply { ok: false, matches: [], error: "The lookup service is rate limiting requests; try again shortly" }
+    } else {
+        LookupReply { ok: false, matches: [], error: "The online lookup failed" }
+    }
+}
+
+pub fn lookup_live(req: LookupRequest) -> LookupReply needs { http.Client } {
+    let queries = lookup_queries(req.title, req.file)
+    if queries.len() == 0 {
+        return LookupReply { ok: false, matches: [], error: "No title or file name to search" }
+    }
+    let fallback: Vec<LookupMatch> = []
+    for qi in 0..queries.len() {
+        let query = queries[qi]
+        let search_json = try { wiki_fetch(search_url(query))? } catch {
+            http.ClientError.Response { status, .. } => return fetch_failure(status),
+            http.ClientError.Request { .. }
+                | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. }
+                | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => {
+                return LookupReply { ok: false, matches: [], error: "The online lookup failed" }
+            }
+        }
+        let hits = try { parse_search_hits(search_json)? } catch {
+            std.json.Bad { .. } => return LookupReply { ok: false, matches: [], error: "The lookup returned an unexpected answer" }
+        }
+        if hits.len() == 0 {
+            continue
+        }
+        let titles: Vec<str> = []
+        for i in 0..hits.len() {
+            titles.push(hits[i].title.clone())
+        }
+        let page_json = try { wiki_fetch(extracts_url(titles))? } catch {
+            http.ClientError.Response { status, .. } => return fetch_failure(status),
+            http.ClientError.Request { .. }
+                | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. }
+                | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => {
+                return LookupReply { ok: false, matches: [], error: "The online lookup failed" }
+            }
+        }
+        let extracts = try { parse_extracts(page_json)? } catch {
+            std.json.Bad { .. } => return LookupReply { ok: false, matches: [], error: "The lookup returned an unexpected answer" }
+        }
+        let pages = merge_hits(hits, extracts)
+        let films = rank_films(req.title, req.file, pages)
+        if films.len() > 0 {
+            return LookupReply { ok: true, matches: films, error: "" }
+        }
+        if fallback.len() == 0 {
+            fallback = rank_matches(req.title, req.file, pages)
+        }
+    }
+    if fallback.len() > 0 {
+        return LookupReply { ok: true, matches: fallback, error: "" }
+    }
+    LookupReply { ok: false, matches: [], error: "No matching titles found" }
+}

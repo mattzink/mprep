@@ -1,0 +1,275 @@
+namespace server
+
+layer Media.Stub: Media {
+    fn files() -> Vec<str> fails { std.sys.IoError } { ["movie.mkv", "sub/clip.mp4"] }
+
+    fn analysis(req: AnalysisRequest) -> AnalysisReply fails { std.NotFound } {
+        if req.file != "movie.mkv" {
+            fail std.NotFound {}
+        }
+        stub_analysis()
+    }
+
+    fn command(req: CommandRequest) -> CommandReply {
+        preview_reply(req, "")
+    }
+
+    fn lookup(req: LookupRequest) -> LookupReply {
+        let matches: Vec<LookupMatch> = [
+            LookupMatch { title: "Found Film", year: "1999", comment: "A synopsis." },
+        ]
+        let _ = req
+        LookupReply { ok: true, matches: matches, error: "" }
+    }
+
+    fn write(req: WriteRequest) -> WriteReply {
+        let _ = req
+        WriteReply { ok: true, error: "", job: 7u64, output: "movie.mkv", argv: ["-y", "in.mkv", "out.mkv"] }
+    }
+
+    fn job(id: u64) -> JobReply {
+        JobReply {
+            id: id
+            state: "done"
+            output: "movie.mkv"
+            argv: ["-y", "in.mkv", "out.mkv"]
+            log: ["line one"]
+            error: ""
+            exit_code: 0
+        }
+    }
+
+    fn cancel(id: u64) -> JobReply {
+        JobReply {
+            id: id
+            state: "cancelled"
+            output: "movie.mkv"
+            argv: ["-y", "in.mkv", "out.mkv"]
+            log: []
+            error: "Cancelled"
+            exit_code: 0
+        }
+    }
+}
+
+priv fn stub_analysis() -> AnalysisReply {
+    let analysis = mapping.Analysis {
+        file: "movie.mkv"
+        streams: [
+            mapping.StreamInfo {
+                index: 0
+                kind: "video"
+                codec: "h264"
+                codec_long: ""
+                profile: ""
+                width: 320
+                height: 240
+                channels: 0
+                language: "und"
+                title: ""
+                forced: false
+                hearing_impaired: false
+                frames: 60
+            },
+        ]
+        format: "matroska,webm"
+        duration_ms: 4000
+        chapters: []
+        external_srt: ["movie.srt"]
+    }
+    AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, []) }
+}
+
+test "output existence check resolves paths under the media root" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/sub")?
+        std.sys.Fs.write("/media/movie.mkv", [1u8])?
+        std.sys.Fs.write("/media/sub/clip.mp4", [1u8])?
+        let at_root = mapping.Analysis {
+            streams: []
+            format: "matroska,webm"
+            duration_ms: 4000
+            file: "movie.mkv"
+            chapters: []
+            external_srt: []
+        }
+        let fresh = default_mapping_for(at_root, ["movie.mkv"])
+        assert fresh.output == "movie-1.mkv"
+        assert !output_file_exists("/media", at_root, fresh)
+        let taken = default_mapping_for(at_root, [])
+        assert taken.output == "movie.mkv"
+        assert output_file_exists("/media", at_root, taken)
+        let nested = mapping.Analysis {
+            streams: []
+            format: "matroska,webm"
+            duration_ms: 4000
+            file: "sub/clip.mp4"
+            chapters: []
+            external_srt: []
+        }
+        let beside = default_mapping_for(nested, ["clip.mp4"])
+        assert beside.output == "sub/clip.mkv"
+        assert !output_file_exists("/media", nested, beside)
+        let collided = default_mapping_for(nested, ["clip.mkv"])
+        assert collided.output == "sub/clip-1.mkv"
+        let clash = default_mapping_for(nested, ["movie.mkv"])
+        clash.output = "movie.mkv"
+        assert output_file_exists("/media", nested, clash)
+        clash.output = "../escape.mkv"
+        assert !output_file_exists("/media", nested, clash)
+    }
+}
+
+test "files route lists media" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let got = api.files()?
+        assert got.len() == 2
+        assert got[0] == "movie.mkv"
+    }
+}
+
+test "analysis route returns the fixture with default mapping" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let got = api.analysis(AnalysisRequest { file: "movie.mkv" })?
+        assert got.analysis.streams.len() == 1
+        assert got.analysis.external_srt.len() == 1
+        assert got.analysis.file == "movie.mkv"
+        assert got.default_mapping.tracks.len() == 1
+        assert got.default_mapping.tracks[0].action == "copy"
+        assert got.default_mapping.title == "movie"
+        assert got.default_mapping.output == "movie.mkv"
+    }
+}
+
+test "analysis of an unknown file is an error" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let outcome = try { api.analysis(AnalysisRequest { file: "nope.mkv" })?; "ok" }
+            catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => "err" }
+        assert outcome == "err"
+    }
+}
+
+test "command route returns the preview argv from the shared builder" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let reply = stub_analysis()
+        let got = api.command(CommandRequest { analysis: reply.analysis, mapping: reply.default_mapping })?
+        assert got.ok
+        assert got.reason == ""
+        assert got.args[0] == "-y"
+        assert got.args.contains("temp_chapters.txt")
+        assert got.args[got.args.len() - 1] == "movie.mkv"
+        assert got.matched_output == "movie/movie 240p.mkv"
+    }
+}
+
+test "command route reports a rejected mapping without failing" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let reply = stub_analysis()
+        reply.default_mapping.tracks[0].action = "transcode"
+        let got = api.command(CommandRequest { analysis: reply.analysis, mapping: reply.default_mapping })?
+        assert !got.ok
+        assert got.args.len() == 0
+        assert got.reason.contains("video streams are copy or skip only")
+    }
+}
+
+test "command route flags a bad output file name separately" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let reply = stub_analysis()
+        reply.default_mapping.output = "movie.avi"
+        let got = api.command(CommandRequest { analysis: reply.analysis, mapping: reply.default_mapping })?
+        assert !got.ok
+        assert got.reason.contains("Output needs an .mkv or .mp4 file name")
+        assert got.output_error.contains("Output needs an .mkv or .mp4 file name")
+        let fresh = stub_analysis()
+        let good = api.command(CommandRequest { analysis: fresh.analysis, mapping: fresh.default_mapping })?
+        assert good.ok
+        assert good.output_error == ""
+    }
+}
+
+test "write and job routes round-trip through the service" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let reply = stub_analysis()
+        let written = api.write(WriteRequest { file: "movie.mkv", mapping: reply.default_mapping })?
+        assert written.ok
+        assert written.job == 7u64
+        assert written.output == "movie.mkv"
+        let status = api.job(7u64)?
+        assert status.state == "done"
+        assert status.log.len() == 1
+        assert status.exit_code == 0
+        let cancelled = api.cancel(7u64)?
+        assert cancelled.state == "cancelled"
+    }
+}
+
+test "preview reply renders a configured output format" {
+    let reply = stub_analysis()
+    reply.default_mapping.title = "The Matrix"
+    reply.default_mapping.year = "1999"
+    let got = preview_reply(CommandRequest { analysis: reply.analysis, mapping: reply.default_mapping }, "Movies/<Title> (<Year>)/<Title> - <VRes>p.<Ext>")
+    assert got.ok
+    assert got.matched_output == "Movies/The Matrix (1999)/The Matrix - 240p.mkv"
+}
+
+test "CLI parses root, port and output format options and rejects bad usage" {
+    let defaults = parse_cli([])?
+    assert defaults.root == "."
+    assert defaults.port == 8080u16
+    assert defaults.output_format == ""
+    assert !defaults.help
+
+    let root_port = parse_cli(["--root", "/srv/media", "--port", "9000"])?
+    assert root_port.root == "/srv/media"
+    assert root_port.port == 9000u16
+    let root_eq = parse_cli(["--root=relative/media", "--port=1"])?
+    assert root_eq.root == "relative/media"
+    assert root_eq.port == 1u16
+
+    let long = parse_cli(["--output-format", "Movies/<Title>.<Ext>"])?
+    assert long.output_format == "Movies/<Title>.<Ext>"
+    let alias = parse_cli(["--path-format", "Alt/<Title> - <Year>.<Ext>"])?
+    assert alias.output_format == "Alt/<Title> - <Year>.<Ext>"
+    let eq = parse_cli(["--output-format=Custom/<Title>.<Ext>"])?
+    assert eq.output_format == "Custom/<Title>.<Ext>"
+
+    let help = parse_cli(["--help"])?
+    assert help.help
+
+    let missing = try { parse_cli(["--output-format"])?; "ok" } catch { CliError { .. } => "err" }
+    assert missing == "err"
+    let missing_root = try { parse_cli(["--root"])?; "ok" } catch { CliError { .. } => "err" }
+    assert missing_root == "err"
+    let empty_root = try { parse_cli(["--root="])?; "ok" } catch { CliError { .. } => "err" }
+    assert empty_root == "err"
+    let bad_port_low = try { parse_cli(["--port", "0"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_port_low == "err"
+    let bad_port_high = try { parse_cli(["--port", "65536"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_port_high == "err"
+    let bad_port_text = try { parse_cli(["--port=abc"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_port_text == "err"
+    let unknown = try { parse_cli(["--bogus"])?; "ok" } catch { CliError { .. } => "err" }
+    assert unknown == "err"
+    let bad_placeholder = try { parse_cli(["--output-format", "<Title>/<Nope>.<Ext>"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_placeholder == "err"
+}
+
+test "lookup route returns matches from the layer" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let got = api.lookup(LookupRequest { title: "The Matrix", file: "movie.mkv" })?
+        assert got.ok
+        assert got.matches.len() == 1
+        assert got.matches[0].title == "Found Film"
+        assert got.matches[0].year == "1999"
+        assert got.error == ""
+    }
+}
