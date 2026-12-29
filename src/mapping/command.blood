@@ -505,14 +505,20 @@ fn audio_base_title(s: StreamInfo, action: str, preset: str) -> str {
     title
 }
 
-/// The audio track title for the chosen action: codec table, then an Atmos
-/// suffix, then a channel designation.
-fn audio_title_for(s: StreamInfo, action: str, preset: str) -> str {
-    let title = audio_base_title(s, action, preset)
-    let full = title.clone()
+/// The audio codec title without a channel designation: codec table plus an
+/// Atmos suffix when present. Used for the `<Audio>` output-path placeholder.
+fn audio_codec_title(s: StreamInfo, action: str, preset: str) -> str {
+    let base = audio_base_title(s, action, preset)
     if s.profile.contains("Atmos") || s.codec_long.contains("Atmos") || s.title.contains("Atmos") {
-        full = "${title} Atmos"
+        return "${base} Atmos"
     }
+    base
+}
+
+/// The audio track title for the chosen action: codec title then a channel
+/// designation.
+fn audio_title_for(s: StreamInfo, action: str, preset: str) -> str {
+    let full = audio_codec_title(s, action, preset)
     if s.channels == 1 {
         full = "${full} Mono"
     } else if s.channels == 2 {
@@ -868,7 +874,7 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
             let .Some((action, preset)) = choice_for(choice, s.index) else { continue }
             if action != "skip" {
                 let override = track_title_of(choice, s.index)
-                let raw = if override.len() > 0 { override } else { audio_title_for(s, action, preset) }
+                let raw = if override.len() > 0 { override } else { audio_codec_title(s, action, preset) }
                 audio_name = sanitize_filename(raw)
                 break
             }
@@ -882,9 +888,10 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
 
 /// The default output path proposed after a lookup match selection:
 /// `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is
-/// the first mapped video's height and Audio is the first mapped audio
-/// stream's effective track title. Missing year, resolution or audio
-/// segments are omitted; `/` in the title or audio name becomes `-` so the
+/// the first mapped video's height and Audio is its track-title override when
+/// set, otherwise its codec name (with `Atmos` where applicable, without the
+/// channel suffix that default track titles carry). Missing year, resolution
+/// or audio segments are omitted; `/` in the title or audio name becomes `-` so the
 /// illegal characters in substituted values are smart-replaced. The extension
 /// follows the current output path's container (`.mkv` by default).
 pub fn matched_output_path(analysis: Analysis, choice: UserMapping) -> str {

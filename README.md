@@ -180,7 +180,9 @@ The server binary takes its configuration from CLI options only. Run `mprep
   when a lookup match updates the output path. Placeholders: `<Title>`,
   `<Year>`, `<VRes>`, `<Audio>`, `<Ext>`. The default is
   `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>`, e.g.
-  `The Matrix (1999)/The Matrix (1999) 1080p Dolby TrueHD Atmos 5.1.mkv`.
+  `The Matrix (1999)/The Matrix (1999) 1080p Dolby TrueHD Atmos.mkv` (`<Audio>`
+  is the audio codec name/override without the channel suffix; default track
+  titles still carry it, e.g. `Dolby TrueHD Atmos 7.1`).
   Empty formats, absolute/traversal paths, and unknown or unclosed
   placeholders are rejected at startup.
 - `--links LIST` — comma-separated `Label:URL` links shown at the top-right

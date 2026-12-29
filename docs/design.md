@@ -153,9 +153,12 @@ checked on disk (the UI uses the same resolver to seed its default output
 path, and warns when an edited path already exists). A lookup match also
 proposes a title/year naming pattern through the same package, by default
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is the
-first mapped video's height and Audio is the first mapped audio's effective
-track title (the override when set, otherwise the builder's computed title);
-missing year/resolution/audio segments are omitted in the default layout.
+first mapped video's height and Audio is the first mapped audio's track-title
+override when set, otherwise its codec name including `Atmos` where relevant
+but without the channel descriptor (`Dolby TrueHD Atmos`, not `Dolby TrueHD
+Atmos 5.1`); default track titles written into the output keep the channel
+suffix. Missing year/resolution/audio segments are omitted in the default
+layout.
 Generated names sanitize filename-unsafe characters: `:`, `/`, `\` and `|`
 become ` - `, `"` becomes `'`, `?`, `*`, `<` and `>` are dropped, control
 characters are dropped (tabs/newlines become spaces), and whitespace

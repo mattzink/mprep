@@ -169,10 +169,11 @@ test "lookup match output path uses title, year, resolution and first mapped aud
     let choice = default_mapping(a)
     choice.title = "The Matrix"
     choice.year = "1999"
-    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Dolby TrueHD Atmos 5.1.mkv"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Dolby TrueHD Atmos.mkv"
+    assert audio_titles(a, choice)[0].title == "Dolby TrueHD Atmos 5.1"
 
     choice.tracks[1].action = "skip"
-    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p AAC Stereo.mkv"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p AAC.mkv"
 
     choice.tracks[2].track_title = "Commentary"
     assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Commentary.mkv"
@@ -221,9 +222,9 @@ test "custom output formats substitute lookup placeholders" {
     choice.title = "The Matrix"
     choice.year = "1999"
     let custom = "Movies/<Title> (<Year>)/<Title> - <VRes>p - <Audio>.<Ext>"
-    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mkv"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos.mkv"
     choice.output = "movie.mp4"
-    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mp4"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos.mp4"
     // Substituted values are not re-scanned for placeholders; generated
     // paths are sanitized for illegal filename characters.
     choice.title = "Literal <Year>"
