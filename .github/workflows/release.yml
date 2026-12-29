@@ -128,11 +128,12 @@ jobs:
           # One release per published build: install instructions plus every
           # commit since the last release tag, crediting authors. The
           # schedule/dispatch events carry no push before-commit to range
-          # from, so the previous tag is the anchor.
+          # from, so the previous tag is the anchor; before the first tag,
+          # the whole history up to this commit is the release.
           if [ -n "$LAST_TAG" ]; then
             RANGE="${LAST_TAG}..${GITHUB_SHA}"
           else
-            RANGE="${GITHUB_SHA}~1..${GITHUB_SHA}"
+            RANGE="${GITHUB_SHA}"
           fi
           {
             echo "mprep \`${VERSION}\` — localhost web service for video remuxing."
