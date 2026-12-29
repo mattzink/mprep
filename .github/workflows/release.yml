@@ -149,7 +149,7 @@ jobs:
             echo "./mprep --root /path/to/media"
             echo '```'
             echo
-            echo "The service binds loopback only and serves the UI at \`http://127.0.0.1:8080/ui/\` (run \`./mprep\` from the extracted directory so it can find \`src/web\`)."
+            echo "The service serves the UI at \`http://127.0.0.1:8080/ui/\` by default; pass \`--host 0.0.0.0\` to expose it on other interfaces (run \`./mprep\` from the extracted directory so it can find \`src/web\`)."
             echo
             echo "## Commits"
             git log --no-merges --pretty=format:"- [%h](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/%H) %s (%an)" "$RANGE"

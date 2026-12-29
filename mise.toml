@@ -32,7 +32,7 @@ description = "Run Blood tests"
 run = "blood test"
 
 [tasks.serve]
-description = "Run the service on 127.0.0.1:8080"
+description = "Run the service (default 127.0.0.1:8080)"
 run = "blood run server.main --"
 
 [tasks.fixtures]

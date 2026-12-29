@@ -119,7 +119,8 @@ as they land.
   `{ ok, job, output, argv }`; `GET /api/jobs/{id}` reports its state, log
   lines, exit code and error until it reaches done/failed/cancelled;
   `POST /api/jobs/{id}/cancel` cancels a queued or running job. The binary
-  accepts `--root DIR`, `--port PORT` (1-65535), `--output-format FORMAT`
+  accepts `--root DIR`, `--host ADDR` (alias `--bind ADDR`; IPv4, default
+  `127.0.0.1`), `--port PORT` (1-65535), `--output-format FORMAT`
   (alias `--path-format FORMAT`) with `<Title>`,
   `<Year>`, `<VRes>`, `<Audio>` and `<Ext>` placeholders; `--help` exits 0,
   bad options or placeholders exit 2, and a server started with a custom
@@ -151,6 +152,7 @@ as they land.
   `dist/mprep`: `tar --zstd -tf` lists `mprep`, `src/web/index.html`,
   `src/web/styles.css`, `src/web/app.js`, `README.md` and `LICENSE`. Unpack it
   into a scratch directory, run `./mprep --root <media> --port <port>` from
-  that directory, and check `/api/files` and `/ui/` answer. The archived
-  binary needs `ffmpeg`/`ffprobe` on `PATH`.
+  that directory, and check `/api/files` and `/ui/` answer. `--host 0.0.0.0`
+  makes the listener visible on all IPv4 interfaces (`ss -ltnp` shows
+  `0.0.0.0:<port>`). The archived binary needs `ffmpeg`/`ffprobe` on `PATH`.
 

@@ -4,6 +4,8 @@ namespace server
 /// default lookup-match output layout.
 pub struct CliOptions {
     pub root: str
+    pub host: str
+    pub host_addr: u32
     pub port: u16
     pub output_format: str
     pub help: bool
@@ -18,7 +20,10 @@ usage: mprep [OPTIONS]
 
 Options:
   --root DIR               Media root directory (default: current directory)
-  --port PORT              Loopback port, 1-65535 (default: 8080)
+  --host ADDR              Listen IPv4 address (default: 127.0.0.1;
+                           0.0.0.0 for all interfaces)
+  --bind ADDR              Alias for --host
+  --port PORT              Port, 1-65535 (default: 8080)
   --output-format FORMAT   Path format for lookup match selections
   --path-format FORMAT     Alias for --output-format
   -h, --help               Show this help and exit
@@ -26,6 +31,36 @@ Options:
 Placeholders: <Title>, <Year>, <VRes>, <Audio>, <Ext>
 Default format: <Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<Ext>
 """
+
+fn parse_host(raw: str) -> Option<u32> {
+    let text = std.text.trim(raw)
+    if text == "localhost" {
+        return Option.Some(http.LOOPBACK)
+    }
+    let parts = text.split(".")
+    if parts.len() != 4 {
+        return Option.None
+    }
+    let addr = 0u32
+    for part in parts {
+        let octet = try { std.text.parse_u64(part)? } catch {
+            std.Malformed { .. } => 256u64,
+            std.Overflow { .. } => 256u64,
+        }
+        if octet > 255u64 {
+            return Option.None
+        }
+        addr = (addr << 8u32) | octet.to_u32()
+    }
+    Option.Some(addr)
+}
+
+fn parse_host_arg(raw: str) -> (str, u32) fails { CliError } {
+    let .Some(addr) = parse_host(raw) else {
+        fail CliError { message: "listen address must be an IPv4 address such as 127.0.0.1 or 0.0.0.0" }
+    }
+    (std.text.trim(raw).clone(), addr)
+}
 
 fn parse_port(raw: str) -> u16 fails { CliError } {
     let parsed = try { std.text.parse_u64(std.text.trim(raw))? } catch {
@@ -40,6 +75,8 @@ fn parse_port(raw: str) -> u16 fails { CliError } {
 
 pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
     let root = "."
+    let host = "127.0.0.1"
+    let host_addr = http.LOOPBACK
     let port = 8080u16
     let output_format = ""
     let help = false
@@ -49,6 +86,24 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
         i += 1
         if arg == "--help" || arg == "-h" {
             help = true
+        } else if arg == "--host" || arg == "--bind" {
+            let .Some(value) = args.get_view(i) else {
+                fail CliError { message: "missing value for ${arg}" }
+            }
+            i += 1
+            let parsed = parse_host_arg(value)?
+            host = parsed.0
+            host_addr = parsed.1
+        } else if arg.starts_with("--host=") {
+            let value = arg["--host=".len()..arg.len()].clone()
+            let parsed = parse_host_arg(value)?
+            host = parsed.0
+            host_addr = parsed.1
+        } else if arg.starts_with("--bind=") {
+            let value = arg["--bind=".len()..arg.len()].clone()
+            let parsed = parse_host_arg(value)?
+            host = parsed.0
+            host_addr = parsed.1
         } else if arg == "--root" {
             let .Some(value) = args.get_cloned(i) else {
                 fail CliError { message: "missing value for ${arg}" }
@@ -104,7 +159,7 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions fails { CliError } {
             fail CliError { message: problem }
         }
     }
-    CliOptions { root: root, port: port, output_format: output_format, help: help }
+    CliOptions { root: root, host: host, host_addr: host_addr, port: port, output_format: output_format, help: help }
 }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
@@ -124,9 +179,9 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
         }
         provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format), Media.Http.App, UiStatic } {
             let port = options.port
-            std.sys.Stdio.eprintln("mprep serving on http://localhost:${port}/ (UI at /ui/, root ${options.root})")
+            std.sys.Stdio.eprintln("mprep serving on http://${options.host}:${port}/ (UI at /ui/, root ${options.root})")
             // The reactor tick advances the conversion job runner every 50 ms.
-            http.serve_with(port, http.ServeOptions { tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
+            http.serve_with(port, http.ServeOptions { addr: options.host_addr, tick_ms: Option.Some(50u64) }, |_ms: u64| -> http.TickAction {
                 Jobs.tick()
                 http.TickAction.Continue
             })?

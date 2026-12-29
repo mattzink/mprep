@@ -14,7 +14,8 @@ the **`docs/` triad** — `design.md` (design and *why*), `futures.md`
 anything and keep them current as work progresses.
 
 - `src/server` — the native service: `pkg/http` API (`@derive(http.Api)`),
-  probe, command preview, job runner. Binds 127.0.0.1 only.
+  probe, command preview, job runner. Binds 127.0.0.1 by default; `--host`
+  opts into an external IPv4 bind.
 - `src/mapping` — pure package: defaults, presets, validation and ffmpeg argv
   generation. The server exposes it to the frontend (`/api/analysis` carries
   the default mapping, `/api/command` builds the preview argv) so the UI
@@ -67,8 +68,9 @@ copy in this repo would go stale silently.
 - **Shared rules, one source of truth.** The UI's command preview (via
   `/api/command`) and the server's Write path call the same `mapping` package;
   golden tests pin the rules so preview and Write cannot drift.
-- **Loopback only.** `http.serve` binds 127.0.0.1; TLS is unaudited pre-alpha
-  and never used here.
+- **Loopback by default.** `http.serve` binds 127.0.0.1 unless the user passes
+  `--host`; TLS is unaudited pre-alpha and never used here, and there is no
+  authentication before the write UI.
 - **Code comments are self-contained (house pattern):** source comments must
   not reference docs or other files — a comment has to make sense at the point
   of use. Explanations belong in the docs, which may cite the code freely.
@@ -92,7 +94,8 @@ copy in this repo would go stale silently.
 - Never run Write (or any ffmpeg invocation that creates files) against the
   user's real media library without the user's go-ahead — verification uses
   synthetic fixtures under `tmp/` until told otherwise.
-- The spike preview server and any local service bind loopback only.
+- Local services bind loopback unless the user explicitly opts into external
+  binding (for example with `--host 0.0.0.0`).
 
 ### Local environment (git-ignored)
 

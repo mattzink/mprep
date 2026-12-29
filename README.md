@@ -51,8 +51,11 @@ mise run acceptance     # write-path acceptance harness (scratch fixtures, free 
 mise run serve          # http://127.0.0.1:8080 (UI at /ui/); media root: cwd unless --root
 ```
 
-The service binds to loopback only; TLS is deliberately not used (Blood's
-crypto is unaudited pre-alpha).
+The service binds to loopback (`127.0.0.1`) by default. Pass `--host 0.0.0.0`
+(or a specific IPv4 address) to expose it on other interfaces. There is no
+authentication and TLS is deliberately not used (Blood's crypto is unaudited
+pre-alpha), so external exposure should be firewalled or placed behind a
+trusted reverse proxy.
 
 ## Releases
 
@@ -80,7 +83,9 @@ The server binary takes its configuration from CLI options only. Run `mprep
 --help` for the option list.
 
 - `--root DIR` — media root directory (default: current working directory).
-- `--port PORT` — loopback port from 1 to 65535 (default: 8080).
+- `--host ADDR` (alias `--bind ADDR`) — IPv4 listen address (default:
+  `127.0.0.1`; use `0.0.0.0` for all interfaces).
+- `--port PORT` — port from 1 to 65535 (default: 8080).
 - `--output-format FORMAT` (alias `--path-format FORMAT`) — template applied
   when a lookup match updates the output path. Placeholders: `<Title>`,
   `<Year>`, `<VRes>`, `<Audio>`, `<Ext>`. The default is
@@ -90,7 +95,7 @@ The server binary takes its configuration from CLI options only. Run `mprep
   placeholders are rejected at startup.
 
 ```sh
-./mprep --root /path/to/media --output-format '<Title> (<Year>)/<Title> - <VRes>p.<Ext>'
+./mprep --root /path/to/media --host 0.0.0.0 --output-format '<Title> (<Year>)/<Title> - <VRes>p.<Ext>'
 ```
 
 ## Layout

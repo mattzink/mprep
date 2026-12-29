@@ -56,7 +56,7 @@ const port = await new Promise((resolve, reject) => {
   })
 })
 const base = `http://127.0.0.1:${port}`
-const server = spawn(SERVER_BIN, ['--root', MEDIA, '--port', String(port)], {
+const server = spawn(SERVER_BIN, ['--root', MEDIA, '--host', '127.0.0.1', '--port', String(port)], {
   cwd: ROOT,
   env: process.env,
   stdio: ['ignore', 'pipe', 'pipe'],

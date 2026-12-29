@@ -223,6 +223,8 @@ test "preview reply renders a configured output format" {
 test "CLI parses root, port and output format options and rejects bad usage" {
     let defaults = parse_cli([])?
     assert defaults.root == "."
+    assert defaults.host == "127.0.0.1"
+    assert defaults.host_addr == 2130706433u32
     assert defaults.port == 8080u16
     assert defaults.output_format == ""
     assert !defaults.help
@@ -233,6 +235,19 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     let root_eq = parse_cli(["--root=relative/media", "--port=1"])?
     assert root_eq.root == "relative/media"
     assert root_eq.port == 1u16
+
+    let any_host = parse_cli(["--host", "0.0.0.0"])?
+    assert any_host.host == "0.0.0.0"
+    assert any_host.host_addr == 0u32
+    let bind_host = parse_cli(["--bind", "10.0.0.5"])?
+    assert bind_host.host == "10.0.0.5"
+    assert bind_host.host_addr == 167772165u32
+    let host_eq = parse_cli(["--host=localhost"])?
+    assert host_eq.host == "localhost"
+    assert host_eq.host_addr == 2130706433u32
+    let bind_eq = parse_cli(["--bind=192.168.1.20"])?
+    assert bind_eq.host == "192.168.1.20"
+    assert bind_eq.host_addr == 3232235796u32
 
     let long = parse_cli(["--output-format", "Movies/<Title>.<Ext>"])?
     assert long.output_format == "Movies/<Title>.<Ext>"
@@ -248,6 +263,12 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     assert missing == "err"
     let missing_root = try { parse_cli(["--root"])?; "ok" } catch { CliError { .. } => "err" }
     assert missing_root == "err"
+    let missing_host = try { parse_cli(["--host"])?; "ok" } catch { CliError { .. } => "err" }
+    assert missing_host == "err"
+    let bad_host = try { parse_cli(["--host", "999.0.0.1"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_host == "err"
+    let bad_host_text = try { parse_cli(["--bind=not-an-ip"])?; "ok" } catch { CliError { .. } => "err" }
+    assert bad_host_text == "err"
     let empty_root = try { parse_cli(["--root="])?; "ok" } catch { CliError { .. } => "err" }
     assert empty_root == "err"
     let bad_port_low = try { parse_cli(["--port", "0"])?; "ok" } catch { CliError { .. } => "err" }

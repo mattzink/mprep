@@ -12,7 +12,8 @@ with baseline defaults) on the other, and a Write action that runs ffmpeg
 server-side.
 
 - The **server** (`src/server`) is native Blood: a `pkg/http` service
-  (`@derive(http.Api)`, layer + derived app, loopback bind via `http.serve`)
+  (`@derive(http.Api)`, layer + derived app, loopback bind by default via
+  `http.serve`, `--host` for an explicit IPv4 bind)
   plus a tick-driven conversion job runner (one ffmpeg job at a time, a
   bounded queue, cancel, captured logs) and a keyless Wikipedia title lookup.
   Process execution goes through `std.sys.command` / `std.sys.Process` and
@@ -45,9 +46,11 @@ server-side.
   `/api/command`. Defaults come from `/api/analysis` and the preview argv from
   `/api/command`, both built by the Blood `mapping` package — one shared rule
   set rather than re-implementation.
-- **Loopback plain HTTP** is the honest trust model for a local tool, and
-  Blood's TLS is unaudited pre-alpha. `http.serve`'s 127.0.0.1 bind enforces
-  it without configuration.
+- **Loopback by default** is the honest trust model for a local tool, and
+  Blood's TLS is unaudited pre-alpha. `--host 0.0.0.0` (or another IPv4
+  address) is the explicit opt-in for external exposure; there is no
+  authentication, so external deployments need a firewall or trusted reverse
+  proxy.
 - **The server stays up** is a hard requirement here in its strongest form:
   `pkg/http` traps kill the whole process, so handlers speak only in
   recoverable failures.
@@ -69,8 +72,9 @@ build work; otherwise the version is the `VERSION` major.minor plus one past
 the highest `v<base>.*` tag, the same gate runs, and `mise run archive`
 packages `dist/mprep-linux-x64.tar.zst` (the `mprep` binary, `src/web`,
 `README.md` and `LICENSE`). The release job publishes that archive on the
-GitHub release tagged `v<version>`. The archived service still binds loopback
-only and needs `ffmpeg`/`ffprobe` on `PATH`.
+GitHub release tagged `v<version>`. The archived service binds loopback by
+default (`--host` exposes it externally) and needs `ffmpeg`/`ffprobe` on
+`PATH`.
 
 ## Probe pipeline
 
@@ -204,14 +208,15 @@ original SSE route — `@derive(http.Api)` serves buffered responses and live SS
 needs `pkg/http`'s lower-level `StreamApp`/`SseHub` server surface — and
 polling keeps the whole API on the derived router for a local single-user
 tool. SSE streaming remains a futures candidate. The `--port` CLI option
-overrides the default 8080 loopback port (used by the acceptance harness).
+overrides the default 8080 port (used by the acceptance harness), and
+`--host` overrides the default `127.0.0.1` listen address.
 
 ## GUI
 
 The frontend is `src/web/index.html`, `src/web/styles.css` and
 `src/web/app.js`. The server's static layer answers `/ui/*` from `src/web`
 and forwards everything else to the API routes, so UI and API share one
-origin under the loopback-only bind.
+origin under the configured listen address.
 
 The analysis is shown as grouped sections — File, Title, Video, Audio,
 Chapters, Subtitles — and every stream is one row: a band across the split
@@ -343,12 +348,13 @@ output-exists warning reflects the newly written file.
   wrapping `http.App` layer that forwards every other path to the API app.
 
 The server binary takes all configuration from CLI options: `--root DIR`
-(media root, default current working directory), `--port PORT` (loopback port
-1-65535, default 8080), `--output-format FORMAT` (alias `--path-format
-FORMAT`) for the lookup-match path template, and `-h`/`--help`. Unknown
-options, missing values, invalid ports and invalid formats exit 2 with a
-message and usage, while `--help` exits 0. No environment variables config-
-ure the service.
+(media root, default current working directory), `--host ADDR` (alias `--bind
+ADDR`; IPv4 listen address, default `127.0.0.1`, `0.0.0.0` for all
+interfaces), `--port PORT` (1-65535, default 8080), `--output-format FORMAT`
+(alias `--path-format FORMAT`) for the lookup-match path template, and
+`-h`/`--help`. Unknown options, missing values, invalid addresses, invalid
+ports and invalid formats exit 2 with a message and usage, while `--help`
+exits 0. No environment variables configure the service.
 
 ## Open design points
 
