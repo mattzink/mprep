@@ -48,7 +48,9 @@ as they land.
   reply and top-links container in the served page, a default conversion
   through the job queue with ffmpeg log capture, counter-resolved output names
   (nothing overwritten), a nested missing output directory reported by the
-  preview and created recursively by the write path, an invalid mapping
+  preview and created recursively by the write path, the input file's own
+  path rejected as an output by both preview and write, a lookup-proposed
+  output path incremented past existing files, an invalid mapping
   rejected before any job, two queued writes producing distinct outputs,
   cancellation of an active job
   removing its partial output, temp chapter/log cleanup on every path, job
@@ -80,11 +82,12 @@ as they land.
   output file and edits flow into the preview (a fresh input seeds a free
   name such as `movie-1.mkv`; as you type, a name that does not end in
   `.mkv` or `.mp4` turns the box red with `⚠ Output needs an .mkv or .mp4
-  file name`, or with `⚠ Output path cannot contain ':' in a file or folder
-  name` when a filename character is illegal, under its own input, an
-  existing path such as `movie.mkv` turns
-  it amber with `⚠ This output file already exists` (a warning Convert may
-  ignore); typing a path with a missing directory such as
+  file name`, with `⚠ Output path cannot contain ':' in a file or folder
+  name` when a filename character is illegal, or with `⚠ Output path cannot
+  be the same as the input file` when it names the input itself (disabling
+  Convert), under its own input, another existing path such as
+  `movie-1.mkv` turns it amber with `⚠ This output file already exists` (a
+  warning Convert may ignore); typing a path with a missing directory such as
   `new/nested/movie.mkv` turns it amber with `⚠ Output directory 'new/nested'
   does not exist and will be created` while Convert stays enabled and the
   conversion creates the directories recursively, and both notes can show at
@@ -123,6 +126,7 @@ as they land.
   excerpt) for the user to pick or cancel, with a red note when nothing
   matches or the lookup fails; selecting a match also updates the FILE
   output path to `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv`
+  (or `-1.mkv`, `-2.mkv`, … when that name already exists)
   using the first non-skipped audio stream's title (or the current output
   path's `.mp4` extension), with illegal filename characters smart-replaced
   (`Movie: Part 2` → `Movie - Part 2`), the cycle

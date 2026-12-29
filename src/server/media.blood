@@ -34,8 +34,9 @@ pub struct CommandRequest {
 
 /// The built preview argv, or the validation reason when the mapping is
 /// rejected — a rejected mapping is a normal answer, not a failed request.
-/// `output_error` names a bad output file name separately so the UI can flag
-/// the output box; `output_exists` is true when the chosen output path
+/// `output_error` names a bad output path separately so the UI can flag the
+/// output box (bad extension/characters or the input file itself);
+/// `output_exists` is true when the chosen output path
 /// already names a file under the media root; `output_missing_dir` names the
 /// directory part of the output path when it does not exist yet (empty when
 /// it exists or there is no directory part). `matched_output` is the
@@ -125,7 +126,7 @@ pub fn default_mapping_for(analysis: mapping.Analysis, taken: Vec<str>) -> mappi
 /// the configured format string is rendered for `matched_output`.
 pub fn preview_reply(req: CommandRequest, output_format: str) -> CommandReply {
     let output = mapping.output_path(req.analysis, req.mapping)
-    let output_error = mapping.output_name_error(output)
+    let output_error = mapping.output_path_error(req.analysis.file, output)
     let matched_output = if output_format.len() > 0 {
         mapping.format_output_path(req.analysis, req.mapping, output_format)
     } else {
@@ -165,6 +166,40 @@ pub fn output_file_exists(root: str, analysis: mapping.Analysis, choice: mapping
     } catch {
         std.sys.IoError { .. } => false
     }
+}
+
+/// Resolve a generated output path to a free name in its directory: existing
+/// files and reserved queued/running outputs get a `-1`, `-2`, ... suffix
+/// before the extension. Used for lookup-proposed output paths.
+pub fn unique_output_path(root: str, desired: str, reserved: Vec<str>) -> str needs { std.sys.Fs } {
+    if desired.len() == 0 {
+        return ""
+    }
+    let dir = mapping.file_dir(desired)
+    let abs_dir = if dir.len() == 0 {
+        root.clone()
+    } else {
+        let .Some(path) = mapping.resolve_under(root, dir) else {
+            return desired.clone()
+        }
+        path
+    }
+    let taken: Vec<str> = []
+    let listed: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(abs_dir)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    for entry in listed {
+        taken.push(entry.name.clone())
+    }
+    for i in 0..reserved.len() {
+        let r = reserved[i]
+        if mapping.file_dir(r) == dir {
+            taken.push(mapping.file_basename(r))
+        }
+    }
+    mapping.resolve_named_output(dir, mapping.file_basename(desired), taken)
 }
 
 /// The directory part of the mapping's output path when any component is
@@ -260,6 +295,10 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
         let reply = preview_reply(req, output_format)
         reply.output_exists = output_file_exists(root, req.analysis, req.mapping)
         reply.output_missing_dir = output_missing_dir(root, req.analysis, req.mapping)
+        if reply.matched_output.len() > 0 {
+            let desired = reply.matched_output.clone()
+            reply.matched_output = unique_output_path(root, desired, Jobs.reserved_outputs())
+        }
         reply
     }
 
@@ -280,6 +319,9 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
         }
         let .Some(_) = mapping.resolve_under(root, desired) else {
             return write_error("The output path must stay under the media root")
+        }
+        if mapping.same_file_path(analysis.file, desired) {
+            return write_error("Output path cannot be the same as the input file")
         }
         let out_dir_rel = mapping.file_dir(desired)
         let out_name = mapping.file_basename(desired)

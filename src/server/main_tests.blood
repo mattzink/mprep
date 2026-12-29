@@ -81,7 +81,7 @@ priv fn stub_analysis() -> AnalysisReply {
         chapters: []
         external_srt: ["movie.srt"]
     }
-    AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, []) }
+    AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, ["movie.mkv"]) }
 }
 
 test "default mapping sanitizes generated output names" {
@@ -176,6 +176,19 @@ test "output directory check reports the missing nested directory" {
     }
 }
 
+test "unique matched output paths avoid existing and reserved names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/Movie")?
+        std.sys.Fs.write("/media/Movie/Movie 1080p AAC.mkv", [1u8])?
+        std.sys.Fs.write("/media/Movie/Movie 1080p AAC-1.mkv", [1u8])?
+        assert unique_output_path("/media", "Movie/Movie 1080p AAC.mkv", []) == "Movie/Movie 1080p AAC-2.mkv"
+        assert unique_output_path("/media", "Movie/Other.mkv", []) == "Movie/Other.mkv"
+        assert unique_output_path("/media", "Movie/Other.mkv", ["Movie/Other.mkv"]) == "Movie/Other-1.mkv"
+        assert unique_output_path("/media", "Missing/Thing.mkv", []) == "Missing/Thing.mkv"
+        assert unique_output_path("/media", "", []) == ""
+    }
+}
+
 test "startup sweep removes stale conversion temp files" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/media/sub")?
@@ -211,7 +224,7 @@ test "analysis route returns the fixture with default mapping" {
         assert got.default_mapping.tracks.len() == 1
         assert got.default_mapping.tracks[0].action == "copy"
         assert got.default_mapping.title == "movie"
-        assert got.default_mapping.output == "movie.mkv"
+        assert got.default_mapping.output == "movie-1.mkv"
     }
 }
 
@@ -233,7 +246,7 @@ test "command route returns the preview argv from the shared builder" {
         assert got.reason == ""
         assert got.args[0] == "-y"
         assert got.args.contains("temp_chapters.txt")
-        assert got.args[got.args.len() - 1] == "movie.mkv"
+        assert got.args[got.args.len() - 1] == "movie-1.mkv"
         assert got.matched_output == "movie/movie 240p.mkv"
     }
 }
@@ -269,6 +282,12 @@ test "command route flags a bad output file name separately" {
         let good = api.command(CommandRequest { analysis: fresh.analysis, mapping: fresh.default_mapping })?
         assert good.ok
         assert good.output_error == ""
+        let same = stub_analysis()
+        same.default_mapping.output = "movie.mkv"
+        let same_got = api.command(CommandRequest { analysis: same.analysis, mapping: same.default_mapping })?
+        assert !same_got.ok
+        assert same_got.reason.contains("Output path cannot be the same as the input file")
+        assert same_got.output_error.contains("Output path cannot be the same as the input file")
     }
 }
 

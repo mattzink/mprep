@@ -63,14 +63,16 @@ test "preview command uses relative names with the chapter placeholder" {
         chapters: [Chapter { title: "Intro", start_ms: 0, end_ms: 2000 }]
         external_srt: []
     }
-    let argv = preview_command(chaptered, default_mapping(chaptered))?
+    let choice = default_mapping(chaptered)
+    choice.output = "movie-1.mkv"
+    let argv = preview_command(chaptered, choice)?
     assert argv[0] == "-y"
     assert argv[1] == "-i"
     assert argv[2] == "movie.mkv"
     assert argv[3] == "-i"
     assert argv[4] == "temp_chapters.txt"
     assert argv.contains("-map_chapters") && argv.contains("1")
-    assert argv[argv.len() - 1] == "movie.mkv"
+    assert argv[argv.len() - 1] == "movie-1.mkv"
     let invalid = default_mapping(chaptered)
     invalid.tracks[0].action = "transcode"
     let outcome = try { preview_command(chaptered, invalid)?; "ok" } catch { InvalidMapping { .. } => "err" }
@@ -112,8 +114,10 @@ test "mp4 output extension targets mov_text subtitles" {
     assert output_name_error("/media/movie.mp4") == ""
     assert output_name_error("/media/movie.mkv") == ""
     assert output_name_error("/media/movie.avi") == "Output needs an .mkv or .mp4 file name"
-    let plain = preview_command(only_video, default_mapping(only_video))?
-    assert plain[plain.len() - 1] == "/media/movie.mkv"
+    let plain_choice = default_mapping(only_video)
+    plain_choice.output = "/media/movie-1.mkv"
+    let plain = preview_command(only_video, plain_choice)?
+    assert plain[plain.len() - 1] == "/media/movie-1.mkv"
 }
 
 test "named outputs keep their extension when a counter is inserted" {
@@ -257,6 +261,27 @@ test "custom output formats substitute lookup placeholders" {
     // paths are sanitized for illegal filename characters.
     choice.title = "Literal <Year>"
     assert format_output_path(a, choice, "<Title> <Nope>.<Ext>") == "Literal Year Nope.mp4"
+}
+
+test "output path rejects the input file itself" {
+    assert same_file_path("movie.mkv", "movie.mkv")
+    assert same_file_path("movie.mkv", "./movie.mkv")
+    assert same_file_path("sub/./clip.mp4", "sub/clip.mp4")
+    assert same_file_path("sub/../movie.mkv", "movie.mkv")
+    assert !same_file_path("movie.mkv", "movie-1.mkv")
+    assert !same_file_path("movie.mkv", "/movie.mkv")
+    assert output_path_error("movie.mkv", "movie.mkv") == "Output path cannot be the same as the input file"
+    assert output_path_error("movie.mkv", "./movie.mkv") == "Output path cannot be the same as the input file"
+    assert output_path_error("movie.mkv", "movie.avi") == "Output needs an .mkv or .mp4 file name"
+    assert output_path_error("movie.mkv", "movie-1.mkv") == ""
+    let a = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    let outcome = try {
+        build_command(a, default_mapping(a), "movie.mkv", "temp_chapters.txt", 1, "movie.mkv", [])?
+        "ok"
+    } catch {
+        InvalidMapping { reason } => reason,
+    }
+    assert outcome.contains("Output path cannot be the same as the input file")
 }
 
 test "output format validation rejects bad templates" {

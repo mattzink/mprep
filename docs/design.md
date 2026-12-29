@@ -152,7 +152,9 @@ the name is taken, with the directory's existing names passed in rather than
 checked on disk (the UI uses the same resolver to seed its default output
 path, and warns when an edited path already exists). A lookup match also
 proposes a title/year naming pattern through the same package, by default
-`<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is the
+`<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>` (the server adds a
+`-1`, `-2`, … suffix before the extension when the proposed path already
+exists or is reserved by a queued/running job), where VRes is the
 first mapped video's standardized vertical resolution — a frame whose width or
 height names 2160p, 1440p, 1080p, 720p or 480p returns that standard vertical
 size (`3840×2100` → `2160p`), while a non-standard frame keeps its actual
@@ -173,8 +175,9 @@ formats, absolute/traversal paths, and unknown or unclosed placeholders.
 Validation rejects video transcode,
 unknown chapter actions, unknown presets, unknown or duplicate stream indices,
 non-media streams that are not skipped, unsupported output extensions, illegal filename characters
-(`< > : " \ | ? *` and control characters) in user-typed output paths, and
-MP4 subtitle copies it cannot carry, each with a user-facing reason.
+(`< > : " \ | ? *` and control characters) in user-typed output paths, an
+output path naming the input file itself, and MP4 subtitle copies it cannot
+carry, each with a user-facing reason.
 
 `preview_command` runs the same builder over illustrative relative paths —
 the input file name as given, `temp_chapters.txt`, and the mapping's output
@@ -287,8 +290,10 @@ output box is checked as you type through the preview endpoint: when the
 name does not end in `.mkv` or `.mp4` (`output_error`) or contains illegal
 filename characters such as `:`, it gets a red error border and a red note
 directly under its own input (`⚠ Output needs an .mkv or .mp4 file name` or
-`⚠ Output path cannot contain ':' in a file or folder name`); when it already
-resolves to a file under the media root
+`⚠ Output path cannot contain ':' in a file or folder name`); typing the input
+file's own path (`⚠ Output path cannot be the same as the input file`) is
+also a red error because ffmpeg cannot edit a file in place; when it already
+resolves to another file under the media root
 (`output_exists`) it gets an amber warning border and note (`⚠ This output
 file already exists`) that Convert may ignore; when its directory part does
 not exist under the media root (`output_missing_dir`) it gets an amber
@@ -350,6 +355,9 @@ excerpt so the user picks; the selected match also updates the FILE output
 path to the server-proposed `<Title> (<Year>)/<Title> (<Year>) <VRes>p
 <Audio>.<ext>` name. No match, a rate-limited or failed request shows a red
 error note in the same Title area. A file switch clears any pending lookup.
+The server uniquifies the proposed lookup output path against existing files
+and reserved queued/running outputs, suffixing `-1`, `-2`, … before the
+extension.
 
 Each row's components carry the stream's metadata: a Title box, a Codec box
 and a Language box — read-only on the left with the input's values. The

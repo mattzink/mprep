@@ -250,11 +250,11 @@ try {
   info('chapter skip')
 
   // 2. A requested existing name gets a counter; nothing is overwritten.
-  const clash = { ...mapping, output: 'movie.mkv' }
+  const clash = { ...mapping, output: 'movie-chapters.mkv' }
   const clashWrite = await post('/api/write', { file: 'movie.mkv', mapping: clash })
-  check(clashWrite.ok && clashWrite.output === 'movie-2.mkv', `existing name resolved to movie-2.mkv, got ${clashWrite.output}`)
+  check(clashWrite.ok && clashWrite.output === 'movie-chapters-1.mkv', `existing name resolved to movie-chapters-1.mkv, got ${clashWrite.output}`)
   const clashJob = await waitJob(clashWrite.job)
-  check(clashJob.state === 'done' && existsSync(join(MEDIA, 'movie-2.mkv')), 'counter-resolved output written')
+  check(clashJob.state === 'done' && existsSync(join(MEDIA, 'movie-chapters-1.mkv')), 'counter-resolved output written')
   info('output name counter resolution')
 
   // 2b. Missing nested output directories are reported by the preview and
@@ -272,6 +272,29 @@ try {
   const nestedAfter = await post('/api/command', { analysis: analysis.analysis, mapping: nestedMap })
   check(nestedAfter.output_missing_dir === '', 'existing output dir no longer reported missing')
   info('missing output directories are warned and created')
+
+  // 2c. An output path naming the input file itself is rejected by the
+  // preview and the write path before any file is touched.
+  const sameMap = { ...mapping, output: 'movie.mkv' }
+  const samePreview = await post('/api/command', { analysis: analysis.analysis, mapping: sameMap })
+  check(!samePreview.ok, 'preview rejects output path same as input')
+  check(samePreview.output_error.includes('Output path cannot be the same as the input file'), `preview flags same-input output error, got '${samePreview.output_error}'`)
+  const sameWrite = await post('/api/write', { file: 'movie.mkv', mapping: sameMap })
+  check(!sameWrite.ok && sameWrite.error.includes('Output path cannot be the same as the input file'), `write rejects output path same as input, got '${sameWrite.error}'`)
+  check(tempArtifacts().length === 0, 'same-input rejection left no temp files')
+  info('same-input output path rejected')
+
+  // 2d. The lookup-proposed output path avoids existing files with counters.
+  const matchedBase = (await post('/api/command', { analysis: analysis.analysis, mapping })).matched_output
+  check(matchedBase.endsWith('.mkv'), `matched output proposes an mkv path, got '${matchedBase}'`)
+  mkdirSync(join(MEDIA, dirname(matchedBase)), { recursive: true })
+  writeFileSync(join(MEDIA, matchedBase), 'existing')
+  const matchedNext = (await post('/api/command', { analysis: analysis.analysis, mapping })).matched_output
+  check(matchedNext === matchedBase.replace(/\.mkv$/, '-1.mkv'), `existing matched output gets -1, got '${matchedNext}'`)
+  writeFileSync(join(MEDIA, matchedNext), 'existing')
+  const matchedThird = (await post('/api/command', { analysis: analysis.analysis, mapping })).matched_output
+  check(matchedThird === matchedBase.replace(/\.mkv$/, '-2.mkv'), `existing matched output gets -2, got '${matchedThird}'`)
+  info('lookup output path avoids existing files')
 
   // 3. Invalid mapping is rejected before any job starts.
   const badMap = { ...mapping, output: 'bad.mp4' }

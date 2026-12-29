@@ -295,6 +295,26 @@ pub fn output_name_error(output: str) -> str {
     ""
 }
 
+/// True when two paths lexically name the same file (`./` and `..`
+/// normalization included).
+pub fn same_file_path(a: str, b: str) -> bool {
+    std.path.normalize(a) == std.path.normalize(b)
+}
+
+/// Why an output path cannot be used for the given input: unsupported
+/// extension or illegal filename characters, or because it names the input
+/// file itself (ffmpeg cannot edit files in place).
+pub fn output_path_error(input: str, output: str) -> str {
+    let name_error = output_name_error(output)
+    if name_error.len() > 0 {
+        return name_error
+    }
+    if same_file_path(input, output) {
+        return "Output path cannot be the same as the input file"
+    }
+    ""
+}
+
 /// Sanitize every segment of a generated path while preserving `/` as the
 /// directory separator.
 fn sanitize_output_path(path: str) -> str {
@@ -638,9 +658,9 @@ pub fn build_command(
     output: str,
     srts: Vec<str>,
 ) -> Vec<str> fails { InvalidMapping } {
-    let name_error = output_name_error(output)
-    if name_error.len() > 0 {
-        fail InvalidMapping { reason: name_error }
+    let path_error = output_path_error(input, output)
+    if path_error.len() > 0 {
+        fail InvalidMapping { reason: path_error }
     }
     let container = container_from_path(output)
     validate(analysis, choice, container)?

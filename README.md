@@ -27,7 +27,8 @@ codec select on Transcode, nothing on Skip — a Title-section Look up button
 that fills title, year and synopsis from online search (with a match chooser
 when several films arise) and updates the output path to
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv` (smart-replacing
-illegal filename characters, e.g. `:` → ` - `, while typed output names with
+illegal filename characters, e.g. `:` → ` - `, and adding a `-1`/`-2` suffix
+when the generated name already exists, while typed output names with
 illegal characters show a red error), with server-computed default audio and
 subtitle track titles shown as field placeholders and `und` languages
 defaulting to `eng`, and a single-row Chapters editor with time-span-keyed
@@ -41,8 +42,9 @@ the full built command — produced by the shared mapping package via the server
 API — sits in a readonly textarea drawer behind the footer's Show config
 button (natively selectable and copyable, shell-quoted so arguments with
 spaces paste safely); errors are red and disable the
-Convert button (an existing output file or a missing output directory is an
-amber warning; missing directories are created recursively during Convert);
+Convert button (including an output path that names the input file itself;
+an existing output file or a missing output directory is an amber warning;
+missing directories are created recursively during Convert);
 pressing Convert runs ffmpeg through a one-at-a-time job queue
 with live log capture, Cancel, counter-resolved never-overwrite output naming,
 and temp-file cleanup, and an acceptance harness verifies the write path end
