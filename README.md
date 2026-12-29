@@ -41,8 +41,9 @@ the full built command — produced by the shared mapping package via the server
 API — sits in a readonly textarea drawer behind the footer's Show config
 button (natively selectable and copyable, shell-quoted so arguments with
 spaces paste safely); errors are red and disable the
-Convert button (an existing output file is an amber warning Convert may
-ignore); pressing Convert runs ffmpeg through a one-at-a-time job queue
+Convert button (an existing output file or a missing output directory is an
+amber warning; missing directories are created recursively during Convert);
+pressing Convert runs ffmpeg through a one-at-a-time job queue
 with live log capture, Cancel, counter-resolved never-overwrite output naming,
 and temp-file cleanup, and an acceptance harness verifies the write path end
 to end. Under it sit the probe pipeline (media listing, per-file analysis with

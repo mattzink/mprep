@@ -179,11 +179,13 @@ path (its output override, or the input directory
 plus stem and `.mkv`) — with the chapter-count rule (any chapter set maps
 chapters) overridden by a `chapter_action` of `skip`, which maps `-1` instead. The server exposes it at `POST /api/command`,
 which takes the analysis the UI holds plus the current mapping and answers
-`{ ok, args, reason, output_error, output_exists, matched_output }`: a valid
-mapping yields the argv; a rejected mapping yields its reason as a normal 200
-reply rather than a failed request; `output_error` names a bad output file
-name on its own, `output_exists` reports whether the output path resolves to
-an existing file under the media root, and `matched_output` is the title/year
+`{ ok, args, reason, output_error, output_exists, output_missing_dir,
+matched_output }`: a valid mapping yields the argv; a rejected mapping yields
+its reason as a normal 200 reply rather than a failed request; `output_error`
+names a bad output file name on its own, `output_exists` reports whether the
+output path resolves to an existing file under the media root,
+`output_missing_dir` names the missing directory part when one must be
+created, and `matched_output` is the title/year
 naming pattern proposed after a lookup match selection.
 
 Golden tests pin hand-derived argvs over synthetic stream sets. Parser
@@ -285,10 +287,15 @@ directly under its own input (`⚠ Output needs an .mkv or .mp4 file name` or
 `⚠ Output path cannot contain ':' in a file or folder name`); when it already
 resolves to a file under the media root
 (`output_exists`) it gets an amber warning border and note (`⚠ This output
-file already exists`) that Convert may ignore. Each note belongs to its
-control, so both can show at once; the row's component cells are subgrids
-over shared explicit rows so the two sides stay aligned even when only one
-side grows a note. Errors are red and disable the footer's Convert button
+file already exists`) that Convert may ignore; when its directory part does
+not exist under the media root (`output_missing_dir`) it gets an amber
+warning note naming that directory (`⚠ Output directory 'new/nested' does
+not exist and will be created`) while Convert stays available, and the write
+path creates the directory tree recursively before writing. Each note
+belongs to its control, so both can show at once; the row's component cells
+are subgrids over shared explicit rows so the two sides stay aligned even when
+only one side grows a note. Errors are red and disable the footer's Convert
+button
 (bad input path, bad output name, or a rejected mapping); a mapping rejection
 that belongs to no path box shows in red beside the button. There is no
 separate container selector: the output path's extension chooses the
@@ -409,8 +416,8 @@ output-exists warning reflects the newly written file.
   the stem title and the free `.mkv` output path beside the input, plus the
   computed track-title hints).
 - `POST /api/command` — `{ analysis, mapping }` → `{ ok, args, reason,
-  output_error, output_exists, matched_output, audio_titles,
-  subtitle_titles, srt_titles }`.
+  output_error, output_exists, output_missing_dir, matched_output,
+  audio_titles, subtitle_titles, srt_titles }`.
 - `POST /api/lookup` — `{ title, file }` → `{ ok, matches, error }`: online
   title/year/synopsis candidates ranked against the embedded title and file
   name.

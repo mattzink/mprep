@@ -23,7 +23,7 @@ const state = {
   defaultOutput: '',
   preview: {
     ok: true, args: [], reason: '', output_error: '', output_exists: false,
-    audio_titles: [], subtitle_titles: [], srt_titles: [],
+    output_missing_dir: '', audio_titles: [], subtitle_titles: [], srt_titles: [],
   },
   lookup: { loading: false, matches: [], error: '' },
   job: null,
@@ -513,6 +513,7 @@ async function requestPreview() {
       reason: reply.reason ?? '',
       output_error: reply.output_error ?? '',
       output_exists: !!reply.output_exists,
+      output_missing_dir: reply.output_missing_dir ?? '',
       audio_titles: reply.audio_titles ?? [],
       subtitle_titles: reply.subtitle_titles ?? [],
       srt_titles: reply.srt_titles ?? [],
@@ -525,6 +526,7 @@ async function requestPreview() {
       reason: String(err?.message ?? err),
       output_error: '',
       output_exists: false,
+      output_missing_dir: '',
       audio_titles: [],
       subtitle_titles: [],
       srt_titles: [],
@@ -592,19 +594,23 @@ function updatePathWarning() {
 function updateOutputWarning() {
   const error = state.preview.output_error;
   const exists = !error && state.preview.output_exists;
+  const missingDir = !error && !exists ? state.preview.output_missing_dir : '';
   const text = error
     ? `⚠ ${error}`
-    : exists ? '⚠ This output file already exists' : '';
+    : exists ? '⚠ This output file already exists'
+      : missingDir ? `⚠ Output directory '${missingDir}' does not exist and will be created`
+        : '';
+  const warn = exists || !!missingDir;
   const el = document.querySelector('[data-warn="output"]');
   if (el) {
     el.hidden = text.length === 0;
     el.textContent = text;
-    el.className = `file-note ${exists ? 'warn' : 'error'}`;
+    el.className = `file-note ${warn ? 'warn' : 'error'}`;
   }
   const input = document.querySelector('[data-key="file:output"]');
   if (input) {
     input.classList.toggle('error', !!error);
-    input.classList.toggle('warn', exists);
+    input.classList.toggle('warn', warn);
   }
   updateActionState();
 }
@@ -1210,6 +1216,7 @@ async function loadFile(name) {
     state.defaultOutput = state.mapping.output || '';
     state.preview = {
       ok: true, args: [], reason: '', output_error: '', output_exists: false,
+      output_missing_dir: '',
       audio_titles: reply.audio_titles ?? [],
       subtitle_titles: reply.subtitle_titles ?? [],
       srt_titles: reply.srt_titles ?? [],

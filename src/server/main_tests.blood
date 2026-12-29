@@ -153,6 +153,29 @@ test "job log normalizes carriage-return progress lines" {
     assert normalize_log_text("plain\nlines\n") == "plain\nlines\n"
 }
 
+test "output directory check reports the missing nested directory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/existing")?
+        std.sys.Fs.write("/media/movie.mkv", [1u8])?
+        let a = mapping.Analysis {
+            streams: []
+            format: "matroska,webm"
+            duration_ms: 4000
+            file: "movie.mkv"
+            chapters: []
+            external_srt: []
+        }
+        let choice = default_mapping_for(a, [])
+        assert output_missing_dir("/media", a, choice) == ""
+        choice.output = "existing/movie.mkv"
+        assert output_missing_dir("/media", a, choice) == ""
+        choice.output = "new/nested/movie.mkv"
+        assert output_missing_dir("/media", a, choice) == "new/nested"
+        choice.output = "../outside/movie.mkv"
+        assert output_missing_dir("/media", a, choice) == ""
+    }
+}
+
 test "startup sweep removes stale conversion temp files" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/media/sub")?

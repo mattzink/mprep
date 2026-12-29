@@ -257,6 +257,22 @@ try {
   check(clashJob.state === 'done' && existsSync(join(MEDIA, 'movie-2.mkv')), 'counter-resolved output written')
   info('output name counter resolution')
 
+  // 2b. Missing nested output directories are reported by the preview and
+  // created recursively by the write path.
+  const nestedMap = { ...mapping, output: 'new/nested/movie-nested.mkv' }
+  const nestedPreview = await post('/api/command', { analysis: analysis.analysis, mapping: nestedMap })
+  check(nestedPreview.output_missing_dir === 'new/nested', `preview reports missing output dir, got '${nestedPreview.output_missing_dir}'`)
+  const nestedWrite = await post('/api/write', { file: 'movie.mkv', mapping: nestedMap })
+  check(nestedWrite.ok, `nested output write accepted (${nestedWrite.error})`)
+  const nestedJob = await waitJob(nestedWrite.job)
+  check(nestedJob.state === 'done', `nested output job finished done, got ${nestedJob.state}`)
+  check(existsSync(join(MEDIA, 'new', 'nested', 'movie-nested.mkv')), 'nested output directories were created')
+  const nestedLeft = readdirSync(join(MEDIA, 'new', 'nested')).filter((n) => n.includes('.temp_chapters') || n.endsWith('.log'))
+  check(nestedLeft.length === 0, `nested job cleaned temp files, left: ${nestedLeft.join(', ')}`)
+  const nestedAfter = await post('/api/command', { analysis: analysis.analysis, mapping: nestedMap })
+  check(nestedAfter.output_missing_dir === '', 'existing output dir no longer reported missing')
+  info('missing output directories are warned and created')
+
   // 3. Invalid mapping is rejected before any job starts.
   const badMap = { ...mapping, output: 'bad.mp4' }
   const badWrite = await post('/api/write', { file: 'movie.mkv', mapping: badMap })

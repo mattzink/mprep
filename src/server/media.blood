@@ -36,7 +36,9 @@ pub struct CommandRequest {
 /// rejected — a rejected mapping is a normal answer, not a failed request.
 /// `output_error` names a bad output file name separately so the UI can flag
 /// the output box; `output_exists` is true when the chosen output path
-/// already names a file under the media root. `matched_output` is the
+/// already names a file under the media root; `output_missing_dir` names the
+/// directory part of the output path when it does not exist yet (empty when
+/// it exists or there is no directory part). `matched_output` is the
 /// title/year + resolution + first mapped audio name a lookup match proposes.
 @derive(std.Json)
 pub struct CommandReply {
@@ -45,6 +47,7 @@ pub struct CommandReply {
     pub reason: str
     pub output_error: str = ""
     pub output_exists: bool = false
+    pub output_missing_dir: str = ""
     pub matched_output: str = ""
     pub audio_titles: Vec<mapping.TrackTitle> = []
     pub subtitle_titles: Vec<mapping.TrackTitle> = []
@@ -164,6 +167,29 @@ pub fn output_file_exists(root: str, analysis: mapping.Analysis, choice: mapping
     }
 }
 
+/// The directory part of the mapping's output path when any component is
+/// missing under the media root, or empty when the directory exists (or the
+/// path has no directory part or is not safely one path under the root).
+pub fn output_missing_dir(root: str, analysis: mapping.Analysis, choice: mapping.UserMapping) -> str needs { std.sys.Fs } {
+    let output = mapping.output_path(analysis, choice)
+    if output.len() == 0 {
+        return ""
+    }
+    let dir = mapping.file_dir(output)
+    if dir.len() == 0 {
+        return ""
+    }
+    let .Some(path) = mapping.resolve_under(root, dir) else {
+        return ""
+    }
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => true
+    }
+    if exists { "" } else { dir }
+}
+
 /// Probe one input under the media root into the typed analysis plus the
 /// cleaned chapter text (what the write path puts in its temp chapter file).
 fn analyze_file(root: str, file: str) -> (mapping.Analysis, str, str) needs { std.sys.Fs, std.sys.Process } fails { std.NotFound, std.sys.IoError } {
@@ -233,6 +259,7 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
     fn command(req: CommandRequest) -> CommandReply {
         let reply = preview_reply(req, output_format)
         reply.output_exists = output_file_exists(root, req.analysis, req.mapping)
+        reply.output_missing_dir = output_missing_dir(root, req.analysis, req.mapping)
         reply
     }
 

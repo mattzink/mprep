@@ -47,8 +47,10 @@ as they land.
   write path end to end: file listing and analysis, the configured `/api/links`
   reply and top-links container in the served page, a default conversion
   through the job queue with ffmpeg log capture, counter-resolved output names
-  (nothing overwritten), an invalid mapping rejected before any job, two
-  queued writes producing distinct outputs, cancellation of an active job
+  (nothing overwritten), a nested missing output directory reported by the
+  preview and created recursively by the write path, an invalid mapping
+  rejected before any job, two queued writes producing distinct outputs,
+  cancellation of an active job
   removing its partial output, temp chapter/log cleanup on every path, job
   start/done/failed/cancelled summaries, CR-normalized job log lines and
   mirrored `ffmpeg` lines on stderr,
@@ -82,8 +84,12 @@ as they land.
   name` when a filename character is illegal, under its own input, an
   existing path such as `movie.mkv` turns
   it amber with `⚠ This output file already exists` (a warning Convert may
-  ignore), and both notes can show at once; red errors — bad input path, bad
-  output name, rejected mapping — disable the footer's Convert button, and a
+  ignore); typing a path with a missing directory such as
+  `new/nested/movie.mkv` turns it amber with `⚠ Output directory 'new/nested'
+  does not exist and will be created` while Convert stays enabled and the
+  conversion creates the directories recursively, and both notes can show at
+  once; red errors — bad input path, bad output name, rejected mapping —
+  disable the footer's Convert button, and a
   mapping rejection with no path box of its own shows in red beside it). The
   output extension chooses the container and subtitle codec target
   (`mov_text` for `.mp4`, SRT for `.mkv`; typing `.mp4` updates the transcode
@@ -148,10 +154,11 @@ as they land.
   next to the input, and the default mapping (title seeded to the file
   stem, free `.mkv` output path beside the input). Posting
   `{ analysis, mapping }` to `POST /api/command` returns `{ ok, args, reason,
-  output_error, output_exists, matched_output }`: the built preview argv, the
-  validation reason when the mapping is rejected, a bad output-name reason,
-  whether the output path already names a file under the media root, and the
-  lookup match's proposed title/year output path. Posting
+  output_error, output_exists, output_missing_dir, matched_output }`: the
+  built preview argv, the validation reason when the mapping is rejected, a
+  bad output-name reason, whether the output path already names a file under
+  the media root, the missing output directory when one must be created, and
+  the lookup match's proposed title/year output path. Posting
   `{ file, mapping }` to `POST /api/write` queues a job and returns
   `{ ok, job, output, argv }`; `GET /api/jobs/{id}` reports its state, log
   lines, exit code and error until it reaches done/failed/cancelled;
