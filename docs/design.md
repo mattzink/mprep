@@ -146,17 +146,20 @@ proposes a title/year naming pattern through the same package, by default
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is the
 first mapped video's height and Audio is the first mapped audio's effective
 track title (the override when set, otherwise the builder's computed title);
-missing year/resolution/audio segments are omitted in the default layout and
-`/` becomes `-` in substituted values so the folder stays one level deep.
-The layout is configurable at server startup with `--output-format FORMAT`
+missing year/resolution/audio segments are omitted in the default layout.
+Generated names sanitize filename-unsafe characters: `:`, `/`, `\` and `|`
+become ` - `, `"` becomes `'`, `?`, `*`, `<` and `>` are dropped, control
+characters are dropped (tabs/newlines become spaces), and whitespace
+collapses. The layout is configurable at server startup with `--output-format FORMAT`
 (alias `--path-format FORMAT`): `format_output_path` replaces `<Title>`,
 `<Year>`, `<VRes>`, `<Audio>` and `<Ext>` once in a left-to-right scan, so
 substituted values never re-expand, and startup validation rejects empty
 formats, absolute/traversal paths, and unknown or unclosed placeholders.
 Validation rejects video transcode,
 unknown presets, unknown or duplicate stream indices, non-media streams that
-are not skipped, unsupported output extensions, and MP4 subtitle copies it
-cannot carry, each with a user-facing reason.
+are not skipped, unsupported output extensions, illegal filename characters
+(`< > : " \ | ? *` and control characters) in user-typed output paths, and
+MP4 subtitle copies it cannot carry, each with a user-facing reason.
 
 `preview_command` runs the same builder over illustrative relative paths —
 the input file name as given, `temp_chapters.txt`, and the mapping's output
@@ -240,9 +243,11 @@ of Path is the output file path: it starts at the input directory plus the
 stem and `.mkv`, resolved to a free name with the counter suffix
 (the input itself counts as taken), so a fresh input never collides. The
 output box is checked as you type through the preview endpoint: when the
-name does not end in `.mkv` or `.mp4` (`output_error`) it gets a red error
-border and a red note directly under its own input (`⚠ Output needs an .mkv
-or .mp4 file name`); when it already resolves to a file under the media root
+name does not end in `.mkv` or `.mp4` (`output_error`) or contains illegal
+filename characters such as `:`, it gets a red error border and a red note
+directly under its own input (`⚠ Output needs an .mkv or .mp4 file name` or
+`⚠ Output path cannot contain ':' in a file or folder name`); when it already
+resolves to a file under the media root
 (`output_exists`) it gets an amber warning border and note (`⚠ This output
 file already exists`) that Convert may ignore. Each note belongs to its
 control, so both can show at once; the row's component cells are subgrids
@@ -316,10 +321,12 @@ The panel region is the page's only scroll container (native scrollbar), so
 the footer stays fixed and the sections scroll inside the page-sized panel
 frame. The built command no longer sits in the flow: the footer's Show config
 button reveals a bordered drawer holding a readonly `<textarea>` and flips to
-Hide config. The textarea wraps the full one-line argv, sizes to its content
-up to a height cap (scrolling inside past it), and is natively selectable and
-copyable — the browser's own selection and clipboard, no copy button. A
-rejected mapping replaces the text with its reason. The footer carries the
+Hide config. The textarea wraps the full one-line argv, shell-quoted per
+argument for safe paste into a terminal (the server still executes the
+original argv array), sizes to its content up to a height cap (scrolling
+inside past it), and is natively selectable and copyable — the browser's own
+selection and clipboard, no copy button. A rejected mapping replaces the text
+with its reason. The job drawer's command line uses the same shell quoting. The footer carries the
 **Convert** button (the old Write action's UI name) and the red footer error
 note for mapping rejections with no path box of their own. Convert posts the
 mapping to `/api/write` and opens the job drawer above the footer: state label

@@ -80,6 +80,20 @@ priv fn stub_analysis() -> AnalysisReply {
     AnalysisReply { analysis: analysis, default_mapping: default_mapping_for(analysis, []) }
 }
 
+test "default mapping sanitizes generated output names" {
+    let colon = mapping.Analysis {
+        streams: []
+        format: "matroska,webm"
+        duration_ms: 4000
+        file: "Movie: Name.mkv"
+        chapters: []
+        external_srt: []
+    }
+    let built = default_mapping_for(colon, [])
+    assert built.title == "Movie - Name"
+    assert built.output == "Movie - Name.mkv"
+}
+
 test "output existence check resolves paths under the media root" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/media/sub")?
@@ -187,6 +201,12 @@ test "command route flags a bad output file name separately" {
         assert !got.ok
         assert got.reason.contains("Output needs an .mkv or .mp4 file name")
         assert got.output_error.contains("Output needs an .mkv or .mp4 file name")
+        let dirty = stub_analysis()
+        dirty.default_mapping.output = "Bad: Name.mkv"
+        let rejected = api.command(CommandRequest { analysis: dirty.analysis, mapping: dirty.default_mapping })?
+        assert !rejected.ok
+        assert rejected.reason.contains("Output path cannot contain ':'")
+        assert rejected.output_error.contains("Output path cannot contain ':'")
         let fresh = stub_analysis()
         let good = api.command(CommandRequest { analysis: fresh.analysis, mapping: fresh.default_mapping })?
         assert good.ok

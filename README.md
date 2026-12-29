@@ -24,12 +24,15 @@ that swaps them for native controls by state: title and language on Copy,
 codec select on Transcode, nothing on Skip — a Title-section Look up button
 that fills title, year and synopsis from online search (with a match chooser
 when several films arise) and updates the output path to
-`<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv` — and one emoji cycle button per
+`<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv` (smart-replacing
+illegal filename characters, e.g. `:` → ` - `, while typed output names with
+illegal characters show a red error) — and one emoji cycle button per
 row in the middle column walking Copy / Transcode / Skip with a hover chip
 naming it (external SRTs are rows too). Over a natively scrolling panel region;
 the full built command — produced by the shared mapping package via the server
 API — sits in a readonly textarea drawer behind the footer's Show config
-button (natively selectable and copyable); errors are red and disable the
+button (natively selectable and copyable, shell-quoted so arguments with
+spaces paste safely); errors are red and disable the
 Convert button (an existing output file is an amber warning Convert may
 ignore); pressing Convert runs ffmpeg through a one-at-a-time job queue
 with live log capture, Cancel, counter-resolved never-overwrite output naming,

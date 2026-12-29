@@ -29,8 +29,9 @@ as they land.
   (MKV / MP4 subtitle codecs and output extension checks), output-path
   existence resolution over an in-memory filesystem, directory picks, and the lookup
   match output naming (title/year folder, resolution, first mapped audio
-  title, overrides and container extension) are unit-tested over embedded
-  fixture text.
+  title, overrides and container extension), filename sanitization (smart
+  replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), and illegal
+  filename character validation are unit-tested over embedded fixture text.
 
 ## Frontend verification
 
@@ -59,7 +60,9 @@ as they land.
   output file and edits flow into the preview (a fresh input seeds a free
   name such as `movie-1.mkv`; as you type, a name that does not end in
   `.mkv` or `.mp4` turns the box red with `⚠ Output needs an .mkv or .mp4
-  file name` under its own input, an existing path such as `movie.mkv` turns
+  file name`, or with `⚠ Output path cannot contain ':' in a file or folder
+  name` when a filename character is illegal, under its own input, an
+  existing path such as `movie.mkv` turns
   it amber with `⚠ This output file already exists` (a warning Convert may
   ignore), and both notes can show at once; red errors — bad input path, bad
   output name, rejected mapping — disable the footer's Convert button, and a
@@ -83,13 +86,15 @@ as they land.
   matches or the lookup fails; selecting a match also updates the FILE
   output path to `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv`
   using the first non-skipped audio stream's title (or the current output
-  path's `.mp4` extension), the cycle
+  path's `.mp4` extension), with illegal filename characters smart-replaced
+  (`Movie: Part 2` → `Movie - Part 2`), the cycle
   button walks its actions with a hover chip naming each, external SRTs are
   rows with their own cycle, and the panels scroll natively inside the page
   frame while footer stays put. The Show config button reveals and hides the
   drawer above the footer whose readonly textarea shows the full one-line
-  command from `/api/command` (natively selectable and copyable, capped in
-  height so a rich command scrolls inside it), the preview follows every
+  command from `/api/command` (natively selectable and copyable, shell-quoted
+  for arguments with spaces, capped in height so a rich command scrolls
+  inside it), the preview follows every
   edit, a rejected mapping shows its reason in the drawer and in red beside
   the disabled Convert button; pressing Convert runs a real conversion into
   the job drawer (Queued → Running… → Done, command and ffmpeg log lines, the

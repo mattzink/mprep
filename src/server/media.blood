@@ -91,9 +91,11 @@ service Media {
 /// The defaults for a freshly analyzed file, with the title seeded
 /// to the file stem and the output named stem + `.mkv` beside the input while
 /// the candidate names in `taken` (the input directory's entries) are in use.
+/// Generated names are sanitized for filename-unsafe characters.
 pub fn default_mapping_for(analysis: mapping.Analysis, taken: Vec<str>) -> mapping.UserMapping {
     let choice = mapping.default_mapping(analysis)
-    let stem = mapping.file_stem(analysis.file)
+    let clean_stem = mapping.sanitize_filename(mapping.file_stem(analysis.file))
+    let stem = if clean_stem.len() > 0 { clean_stem } else { "Untitled" }
     choice.title = stem.clone()
     let dir = mapping.file_dir(analysis.file)
     choice.output = mapping.resolve_output(dir, stem, taken)

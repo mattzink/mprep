@@ -145,6 +145,15 @@ test "output path defaults beside the input and uses the output override" {
         external_srt: []
     }
     assert output_path(no_dir, default_mapping(no_dir)) == "movie.mkv"
+    let colon = Analysis {
+        streams: []
+        format: "matroska,webm"
+        duration_ms: 4000
+        file: "Movie: Name.mkv"
+        chapters: []
+        external_srt: []
+    }
+    assert output_path(colon, default_mapping(colon)) == "Movie - Name.mkv"
     assert file_dir("sub/movie.mkv") == "sub"
     assert file_dir("movie.mkv") == ""
 }
@@ -176,7 +185,28 @@ test "lookup match output path uses title, year, resolution and first mapped aud
     let bare = default_mapping(lone)
     bare.title = "Face/Off"
     bare.tracks[0].action = "skip"
-    assert matched_output_path(lone, bare) == "Face-Off/Face-Off 1080p.mkv"
+    assert matched_output_path(lone, bare) == "Face - Off/Face - Off 1080p.mkv"
+
+    let sanitized = an([st(0, "video", "h264", "und", 0, "", "", "", false, false, 96)])
+    sanitized.streams[0].height = 1080
+    let sc = default_mapping(sanitized)
+    sc.title = "Movie: The Sequel?"
+    assert matched_output_path(sanitized, sc) == "Movie - The Sequel/Movie - The Sequel 1080p.mkv"
+}
+
+test "generated names sanitize illegal filename characters" {
+    assert sanitize_filename("Movie: The Sequel") == "Movie - The Sequel"
+    assert sanitize_filename("Face/Off") == "Face - Off"
+    assert sanitize_filename("A\\B|C") == "A - B - C"
+    assert sanitize_filename("Say \"Hi\"") == "Say 'Hi'"
+    assert sanitize_filename("A?B*C<D>E") == "ABCDE"
+    assert sanitize_filename("  A\t\nB  ") == "A B"
+
+    assert output_name_error("Movie: Bad.mkv") == "Output path cannot contain ':' in a file or folder name"
+    assert output_name_error("Folder/Bad?Name.mkv") == "Output path cannot contain '?' in a file or folder name"
+    assert output_name_error("Bad\"Name.mkv") == "Output path cannot contain '\"' in a file or folder name"
+    assert output_name_error("Bad\tName.mkv") == "Output path cannot contain control characters in a file or folder name"
+    assert output_name_error("/media/Bad: Name.mkv") == "Output path cannot contain ':' in a file or folder name"
 }
 
 test "custom output formats substitute lookup placeholders" {
@@ -194,10 +224,10 @@ test "custom output formats substitute lookup placeholders" {
     assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mkv"
     choice.output = "movie.mp4"
     assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos 5.1.mp4"
-    // Substituted values are not re-scanned for placeholders, and unknown
-    // placeholders stay literal when the formatter is called directly.
+    // Substituted values are not re-scanned for placeholders; generated
+    // paths are sanitized for illegal filename characters.
     choice.title = "Literal <Year>"
-    assert format_output_path(a, choice, "<Title> <Nope>.<Ext>") == "Literal <Year> <Nope>.mp4"
+    assert format_output_path(a, choice, "<Title> <Nope>.<Ext>") == "Literal Year Nope.mp4"
 }
 
 test "output format validation rejects bad templates" {

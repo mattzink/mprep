@@ -88,6 +88,19 @@ function flashStatus(text) {
 
 // --- formatting helpers
 
+// Quote one argv element for a POSIX shell so the displayed command can be
+// pasted into a terminal. The actual job execution still uses the argv array.
+function shellQuote(arg) {
+  const s = String(arg);
+  if (s.length === 0) return "''";
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function shellJoin(argv) {
+  return argv.map(shellQuote).join(' ');
+}
+
 function pad2(n) {
   return n < 10 ? `0${n}` : String(n);
 }
@@ -434,7 +447,7 @@ function renderJob() {
   stateEl.className = `job-state ${job.state || ''}`;
   $('job-output').textContent = job.output ? `→ ${job.output}` : '';
   const lines = [];
-  if (job.argv && job.argv.length > 0) lines.push(`$ ffmpeg ${job.argv.join(' ')}`);
+  if (job.argv && job.argv.length > 0) lines.push(`$ ffmpeg ${shellJoin(job.argv)}`);
   for (const line of job.log || []) lines.push(line);
   const logEl = $('job-log');
   logEl.textContent = lines.join('\n');
@@ -577,7 +590,7 @@ function updateActionState() {
 
 function updateConfig() {
   const ta = $('config-text');
-  const text = state.preview.ok ? state.preview.args.join(' ') : state.preview.reason;
+  const text = state.preview.ok ? shellJoin(state.preview.args) : state.preview.reason;
   if (ta.value !== text) ta.value = text;
   if (!state.showConfig) return;
   // Fit the textarea to its wrapped content, capped so a rich command

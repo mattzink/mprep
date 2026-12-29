@@ -138,13 +138,75 @@ fn track_title_of(choice: UserMapping, index: u64) -> str {
     ""
 }
 
-/// The reason an output file name does not select a supported container, or
-/// empty when it ends in `.mkv` or `.mp4`.
-pub fn output_name_error(output: str) -> str {
-    if container_from_path(output).len() > 0 {
-        return ""
+/// True for bytes allowed in a filename segment: control characters and the
+/// Windows-reserved `< > : " \ | ? *` punctuation are rejected. `/` is a path
+/// separator and is handled outside segment validation.
+fn filename_byte_allowed(b: u8) -> bool {
+    if b < 32u8 || b == 127u8 {
+        return false
     }
-    "Output needs an .mkv or .mp4 file name"
+    if b == 60u8 || b == 62u8 || b == 58u8 || b == 34u8 || b == 92u8 || b == 124u8 || b == 63u8 || b == 42u8 {
+        return false
+    }
+    true
+}
+
+/// Replace filename-unsafe characters in generated names with tidy
+/// substitutes: `:`, `/`, `\` and `|` become ` - `; `"` becomes `'`; `?`, `*`,
+/// `<` and `>` are dropped; control characters are dropped (tab/newline
+/// become spaces); repeated whitespace collapses and the ends are trimmed.
+pub fn sanitize_filename(text: str) -> str {
+    let out = ""
+    for c: u32 in std.text.trim(text).chars() {
+        if c == 58u32 || c == 47u32 || c == 92u32 || c == 124u32 {
+            out.push(" - ")
+        } else if c == 34u32 {
+            out.push("'")
+        } else if c == 63u32 || c == 42u32 || c == 60u32 || c == 62u32 {
+            // No readable substitute: omit the character.
+        } else if c == 9u32 || c == 10u32 || c == 13u32 {
+            out.push(" ")
+        } else if c < 32u32 || c == 127u32 {
+            // Drop other control characters.
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    std.text.join(std.text.split_whitespace(out), " ")
+}
+
+/// The reason an output path is unusable: unsupported extension, illegal
+/// filename characters, or empty. Absolute paths are allowed here because
+/// resolved paths are also validated before being written.
+pub fn output_name_error(output: str) -> str {
+    if container_from_path(output).len() == 0 {
+        return "Output needs an .mkv or .mp4 file name"
+    }
+    for seg in output.split("/") {
+        if seg.len() == 0 {
+            continue
+        }
+        for b in std.bytes.of_str(seg) {
+            if !filename_byte_allowed(b) {
+                if b < 32u8 || b == 127u8 {
+                    return "Output path cannot contain control characters in a file or folder name"
+                }
+                let ch = std.text.from_scalar(b.to_u32())
+                return "Output path cannot contain '${ch}' in a file or folder name"
+            }
+        }
+    }
+    ""
+}
+
+/// Sanitize every segment of a generated path while preserving `/` as the
+/// directory separator.
+fn sanitize_output_path(path: str) -> str {
+    let cleaned: Vec<str> = []
+    for part in path.split("/") {
+        cleaned.push(sanitize_filename(part))
+    }
+    std.text.join(cleaned, "/")
 }
 
 /// True when the user excluded this external SRT from the output.
@@ -583,8 +645,10 @@ pub fn output_path(analysis: Analysis, choice: UserMapping) -> str {
     if choice.output.len() > 0 {
         return choice.output.clone()
     }
+    let stem = sanitize_filename(file_stem(analysis.file))
+    let safe_stem = if stem.len() > 0 { stem } else { "Untitled" }
     let dir = file_dir(analysis.file)
-    let name = "${file_stem(analysis.file)}.mkv"
+    let name = "${safe_stem}.mkv"
     if dir.len() == 0 { name } else { "${dir}/${name}" }
 }
 
@@ -597,8 +661,9 @@ pub const DEFAULT_OUTPUT_FORMAT: str = "<Title> (<Year>)/<Title> (<Year>) <VRes>
 priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str, str, str) {
     let chosen_title = std.text.trim(if choice.title.len() > 0 { choice.title.clone() } else { file_stem(analysis.file) })
     let fallback_title = file_stem(analysis.file)
-    let title = std.text.replace(if chosen_title.len() > 0 { chosen_title } else { fallback_title }, "/", "-")
-    let year = std.text.replace(std.text.trim(choice.year), "/", "-")
+    let clean_title = sanitize_filename(if chosen_title.len() > 0 { chosen_title } else { fallback_title })
+    let title = if clean_title.len() > 0 { clean_title } else { "Untitled" }
+    let year = sanitize_filename(choice.year)
 
     let vres = 0u64
     for s in analysis.streams {
@@ -626,7 +691,7 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
             if action != "skip" {
                 let override = track_title_of(choice, s.index)
                 let raw = if override.len() > 0 { override } else { audio_title_for(s, action, preset) }
-                audio_name = std.text.replace(std.text.trim(raw), "/", "-")
+                audio_name = sanitize_filename(raw)
                 break
             }
         }
@@ -642,8 +707,8 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
 /// the first mapped video's height and Audio is the first mapped audio
 /// stream's effective track title. Missing year, resolution or audio
 /// segments are omitted; `/` in the title or audio name becomes `-` so the
-/// folder stays one level deep. The extension follows the current output
-/// path's container (`.mkv` by default).
+/// illegal characters in substituted values are smart-replaced. The extension
+/// follows the current output path's container (`.mkv` by default).
 pub fn matched_output_path(analysis: Analysis, choice: UserMapping) -> str {
     let (title, year, vres, audio_name, ext) = output_fields(analysis, choice)
     let base = if year.len() > 0 { "${title} (${year})" } else { title }
@@ -654,7 +719,7 @@ pub fn matched_output_path(analysis: Analysis, choice: UserMapping) -> str {
     if audio_name.len() > 0 {
         filename = "${filename} ${audio_name}"
     }
-    "${base}/${filename}.${ext}"
+    sanitize_output_path("${base}/${filename}.${ext}")
 }
 
 /// Render a user-supplied lookup match output format. Tokens are replaced
@@ -694,7 +759,7 @@ pub fn format_output_path(analysis: Analysis, choice: UserMapping, format: str) 
         }
         pos = close + 1
     }
-    out
+    sanitize_output_path(out)
 }
 
 /// Why a user-supplied output format cannot be used, or empty when it is
