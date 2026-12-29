@@ -1,0 +1,174 @@
+/// Planning and execution for the post-conversion source-deletion offer.
+/// A successful job records the source files it consumed; the UI asks for
+/// the plan (existing files plus directories that become empty after their
+/// removal) and then confirms permanent deletion.
+namespace server
+
+@derive(std.Json)
+pub struct SourceListReply {
+    pub ok: bool
+    pub error: str
+    pub files: Vec<str> = []
+    pub dirs: Vec<str> = []
+}
+
+fn path_depth(path: str) -> u64 {
+    let depth = 0u64
+    for seg in path.split("/") {
+        if seg.len() > 0 {
+            depth += 1
+        }
+    }
+    depth
+}
+
+/// Existing source files under `root` and the directories (deepest first)
+/// that would be empty once those files are removed.
+pub fn plan_source_deletion(root: str, candidates: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for i in 0..candidates.len() {
+        let rel = std.path.normalize(candidates[i].clone())
+        if rel == "." || rel == ".." || rel.starts_with("/") || rel.starts_with("../") {
+            continue
+        }
+        let .Some(abs) = mapping.resolve_under(root, rel) else {
+            continue
+        }
+        let exists = try { std.sys.Fs.exists(abs)? } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !exists {
+            continue
+        }
+        let kind = try {
+            std.sys.Fs.stat(abs)?.kind
+        } catch {
+            std.sys.IoError { .. } => std.sys.FileKind.Other
+        }
+        if kind is .File && !files.contains(rel.clone()) {
+            files.push(rel)
+        }
+    }
+
+    let candidates_dirs: Vec<str> = []
+    for i in 0..files.len() {
+        let dir = mapping.file_dir(files[i].clone())
+        let current = dir
+        loop {
+            if current.len() == 0 {
+                break
+            }
+            if !candidates_dirs.contains(current.clone()) {
+                candidates_dirs.push(current.clone())
+            }
+            current = mapping.file_dir(current)
+        }
+    }
+    candidates_dirs.sort_by(|a: str, b: str| -> std.Ordering {
+        let da = path_depth(a)
+        let db = path_depth(b)
+        let by_depth = db.cmp(da)
+        if by_depth is .Equal { b.cmp(a) } else { by_depth }
+    })
+
+    let dirs: Vec<str> = []
+    for i in 0..candidates_dirs.len() {
+        let dir = candidates_dirs[i].clone()
+        let .Some(abs_dir) = mapping.resolve_under(root, dir) else {
+            continue
+        }
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(abs_dir)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        let empty_after = for entry in entries {
+            let rel = "${dir}/${entry.name}"
+            if entry.kind is .File && files.contains(rel.clone()) {
+                continue
+            }
+            if entry.kind is .Dir && dirs.contains(rel.clone()) {
+                continue
+            }
+            break false
+        } else {
+            true
+        }
+        if empty_after {
+            dirs.push(dir)
+        }
+    }
+    (files, dirs)
+}
+
+/// Plan and delete the sources permanently, returning what was removed.
+pub fn delete_source_plan(root: str, candidates: Vec<str>) -> SourceListReply needs { std.sys.Fs } {
+    let (files, dirs) = plan_source_deletion(root, candidates)
+    let deleted_files: Vec<str> = []
+    let deleted_dirs: Vec<str> = []
+    let first_error = ""
+    let file_failed = false
+    for i in 0..files.len() {
+        let rel = files[i].clone()
+        let .Some(abs) = mapping.resolve_under(root, rel) else {
+            continue
+        }
+        let deleted = try {
+            std.sys.Fs.remove(abs)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if deleted {
+            deleted_files.push(rel)
+        } else {
+            file_failed = true
+            if first_error.len() == 0 {
+                first_error = "Could not delete '${rel}'"
+            }
+        }
+    }
+    if !file_failed {
+        for i in 0..dirs.len() {
+            let rel = dirs[i].clone()
+            let .Some(abs) = mapping.resolve_under(root, rel) else {
+                continue
+            }
+            let deleted = try {
+                std.sys.Fs.remove(abs)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if deleted {
+                deleted_dirs.push(rel)
+            } else if first_error.len() == 0 {
+                first_error = "Could not remove directory '${rel}'"
+            }
+        }
+    }
+    SourceListReply {
+        ok: first_error.len() == 0
+        error: first_error
+        files: deleted_files
+        dirs: deleted_dirs
+    }
+}
+
+/// Reply for GET/POST source routes: only a successful (`done`) job offers
+/// its recorded source files for deletion.
+pub fn source_list_reply(root: str, id: u64, remove: bool) -> SourceListReply needs { std.sys.Fs, Jobs } {
+    let status = Jobs.status(id)
+    if status.state == "unknown" {
+        return SourceListReply { ok: false, error: "No such job" }
+    }
+    if status.state != "done" {
+        return SourceListReply { ok: false, error: "Source files are only available after a successful conversion" }
+    }
+    let candidates = Jobs.source_paths(id)
+    if remove {
+        return delete_source_plan(root, candidates)
+    }
+    let (files, dirs) = plan_source_deletion(root, candidates)
+    SourceListReply { ok: true, error: "", files: files, dirs: dirs }
+}

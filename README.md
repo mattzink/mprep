@@ -47,7 +47,13 @@ an existing output file or a missing output directory is an amber warning;
 missing directories are created recursively during Convert);
 pressing Convert runs ffmpeg through a one-at-a-time job queue
 with live log capture, Cancel, counter-resolved never-overwrite output naming,
-and temp-file cleanup, and an acceptance harness verifies the write path end
+and temp-file cleanup; a successful conversion offers ⚠️ Delete Sources beside
+Dismiss, opens a confirmation listing the source files and directories that
+would become empty, permanently removes them on confirmation, and shows
+`Sources deleted` in the job drawer and flags the deleted active input path as
+missing, after a reminder to verify the output; switching to another input
+file dismisses the job drawer, and an acceptance
+harness verifies the write path end
 to end. Under it sit the probe pipeline (media listing, per-file analysis with
 default mappings, command preview) and the command builder pinned by golden
 tests. CI runs the full build, test, fixtures and acceptance gate on pushes and

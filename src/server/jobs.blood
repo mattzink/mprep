@@ -20,6 +20,9 @@ pub struct JobSpec {
     /// The cleaned chapter file the command's second input points at; also
     /// anchors the temp log file and is removed when the job ends.
     pub chapter_path: str
+    /// Root-relative source files consumed by this job, offered for deletion
+    /// after a successful conversion.
+    pub sources: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -40,6 +43,8 @@ service Jobs {
     /// Output paths claimed by queued/running jobs, so a new write's
     /// collision check can avoid names already promised to the queue.
     fn reserved_outputs() -> Vec<str>
+    /// The root-relative source files recorded for a job (empty when unknown).
+    fn source_paths(id: u64) -> Vec<str>
     /// Advances the runner: starts the next queued job and monitors the
     /// active one. Called once per server reactor tick.
     fn tick() -> ()
@@ -59,6 +64,7 @@ struct JobRecord {
     exit_code: i64
     chapter_path: str
     output_path: str
+    sources: Vec<str>
     pid: i32
     cancel_requested: bool
     logged_bytes: u64
@@ -387,6 +393,7 @@ layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys, std.
                 exit_code: 0
                 chapter_path: spec.chapter_path.clone()
                 output_path: spec.output_path.clone()
+                sources: spec.sources.clone()
                 pid: 0
                 cancel_requested: false
                 logged_bytes: 0
@@ -417,6 +424,16 @@ layer Jobs.Live: Jobs needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys, std.
                 }
             }
             out
+        })
+    }
+
+    fn source_paths(id: u64) -> Vec<str> {
+        std.sync.Shared.with_mutex(state, |mut st: JobState| -> Vec<str> {
+            let found = state_index(st, id)
+            let .Some(idx) = found else {
+                return []
+            }
+            st.records[idx].sources.clone()
         })
     }
 

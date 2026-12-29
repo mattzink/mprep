@@ -165,6 +165,21 @@ pub fn default_mapping(analysis: Analysis) -> UserMapping {
     UserMapping { tracks: tracks, title: "", year: "", comment: "", chapters: chapters }
 }
 
+/// Root-relative source files a conversion consumes: the input file plus
+/// external SRTs that are not skipped by the mapping. Used for the job's
+/// post-success source-deletion offer.
+pub fn source_files(analysis: Analysis, choice: UserMapping) -> Vec<str> {
+    let out: Vec<str> = [analysis.file.clone()]
+    let dir = file_dir(analysis.file)
+    for srt in analysis.external_srt {
+        if srt_skipped(choice, srt) {
+            continue
+        }
+        out.push(path_join(dir, srt))
+    }
+    out
+}
+
 /// The chosen output title for a chapter position, falling back to
 /// `Chapter N` when absent or blank.
 fn chapter_title_of(choice: UserMapping, index: u64) -> str {

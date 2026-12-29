@@ -35,7 +35,10 @@ as they land.
   replacements such as `:` → ` - `, dropped `?*<>`, `"` → `'`), illegal
   filename character validation, and chapter title rewriting (default
   `Chapter N`, custom/Copy Source titles, missing title insertion) are
-  unit-tested over embedded fixture text.
+  unit-tested over embedded fixture text; source-deletion planning (cascading
+  empty directories, directories kept for other files, traversal/missing
+  paths ignored, actual file/directory removal) is unit-tested over an
+  in-memory filesystem.
 
 ## Frontend verification
 
@@ -50,7 +53,9 @@ as they land.
   (nothing overwritten), a nested missing output directory reported by the
   preview and created recursively by the write path, the input file's own
   path rejected as an output by both preview and write, a lookup-proposed
-  output path incremented past existing files, an invalid mapping
+  output path incremented past existing files, a successful job's source
+  deletion plan (input, included SRT and emptied directory) executed while a
+  cancelled job offers none, an invalid mapping
   rejected before any job, two queued writes producing distinct outputs,
   cancellation of an active job
   removing its partial output, temp chapter/log cleanup on every path, job
@@ -143,7 +148,14 @@ as they land.
   FILE output box updated to the resolved counter name, Cancel while active,
   Dismiss when done), the output lands under the media root with its temp
   chapter/log files cleaned up, and after completion the preview refreshes so
-  an existing output shows its warning.
+  an existing output shows its warning. Only a Done job shows Delete Sources
+  left of Dismiss; pressing it opens the confirmation dialog listing source
+  files and directories that would become empty, Cancel leaves everything in
+  place, and Delete Permanently removes them, hides the button, shows
+  `Sources deleted` in the button's right-side slot, and marks the deleted
+  active input Path with `⚠ No media file at this path`; the dialog carries
+  the reminder to verify the output first. Loading another input file
+  automatically dismisses the job drawer.
 
 ## Live service
 
@@ -166,7 +178,10 @@ as they land.
   `{ file, mapping }` to `POST /api/write` queues a job and returns
   `{ ok, job, output, argv }`; `GET /api/jobs/{id}` reports its state, log
   lines, exit code and error until it reaches done/failed/cancelled;
-  `POST /api/jobs/{id}/cancel` cancels a queued or running job. The binary
+  `POST /api/jobs/{id}/cancel` cancels a queued or running job; for a done job
+  `GET /api/jobs/{id}/sources` lists existing source files and directories
+  that would become empty and `POST /api/jobs/{id}/sources/delete` removes
+  that plan (non-done jobs answer `ok: false`). The binary
   accepts `--root DIR`, `--host ADDR` (alias `--bind ADDR`; IPv4, default
   `127.0.0.1`), `--port PORT` (1-65535), `--output-format FORMAT`
   (alias `--path-format FORMAT`) with `<Title>`,

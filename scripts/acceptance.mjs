@@ -284,6 +284,32 @@ try {
   check(tempArtifacts().length === 0, 'same-input rejection left no temp files')
   info('same-input output path rejected')
 
+  // 2c2. A successful job exposes its source files and empty-directory
+  // cleanup plan, while a cancelled job does not.
+  const DEL_SRC = join(MEDIA, 'delete-src')
+  mkdirSync(DEL_SRC, { recursive: true })
+  cpSync(join(FIXTURES, 'movie.mkv'), join(DEL_SRC, 'movie.mkv'))
+  cpSync(join(FIXTURES, 'movie.srt'), join(DEL_SRC, 'movie.srt'))
+  const delAnalysis = await post('/api/analysis', { file: 'delete-src/movie.mkv' })
+  const delMap = { ...delAnalysis.default_mapping, output: 'delete-output.mkv' }
+  const delWrite = await post('/api/write', { file: 'delete-src/movie.mkv', mapping: delMap })
+  check(delWrite.ok, `delete-sources test write accepted (${delWrite.error})`)
+  const delJob = await waitJob(delWrite.job)
+  check(delJob.state === 'done', `delete-sources test job finished done, got ${delJob.state}`)
+  const delPlan = await get(`/api/jobs/${delWrite.job}/sources`)
+  check(delPlan.ok, `delete-sources plan ok (${delPlan.error})`)
+  check(delPlan.files.includes('delete-src/movie.mkv'), `delete sources lists input, got ${delPlan.files.join(', ')}`)
+  check(delPlan.files.includes('delete-src/movie.srt'), `delete sources lists included SRT, got ${delPlan.files.join(', ')}`)
+  check(delPlan.dirs.includes('delete-src'), `delete sources lists emptied directory, got ${delPlan.dirs.join(', ')}`)
+  const delDone = await post(`/api/jobs/${delWrite.job}/sources/delete`, {})
+  check(delDone.ok, `delete-sources request ok (${delDone.error})`)
+  check(!existsSync(join(DEL_SRC, 'movie.mkv')) && !existsSync(join(DEL_SRC, 'movie.srt')), 'delete sources removed source files')
+  check(!existsSync(DEL_SRC), 'delete sources removed the emptied directory')
+  check(existsSync(join(MEDIA, 'delete-output.mkv')), 'delete sources kept the converted output')
+  const unknownSources = await get('/api/jobs/999999/sources')
+  check(!unknownSources.ok && unknownSources.error.includes('No such job'), 'unknown job source list errors')
+  info('source deletion plan and execution')
+
   // 2d. The lookup-proposed output path avoids existing files with counters.
   const matchedBase = (await post('/api/command', { analysis: analysis.analysis, mapping })).matched_output
   check(matchedBase.endsWith('.mkv'), `matched output proposes an mkv path, got '${matchedBase}'`)
@@ -334,6 +360,8 @@ try {
     check(tempArtifacts().length === 0, 'cancelled job left no temp files')
     const status = await get(`/api/jobs/${cancelled.id}`)
     check(status.state === 'cancelled', 'cancelled job keeps its final state')
+    const notDone = await get(`/api/jobs/${cancelled.id}/sources`)
+    check(!notDone.ok && notDone.error.includes('successful conversion'), 'cancelled job offers no source deletion')
     const unknown = await get('/api/jobs/999999')
     check(unknown.state === 'unknown', 'unknown job id answers unknown')
   }

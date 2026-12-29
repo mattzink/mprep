@@ -23,10 +23,25 @@
       <span id="job-output" class="job-output"></span>
       <span class="job-spacer"></span>
       <button id="job-cancel" type="button" class="btn ghost small" hidden>Cancel</button>
+      <button id="job-delete-sources" type="button" class="btn ghost small danger" hidden>⚠️ Delete Sources</button>
+      <span id="job-note" class="job-note" role="status" hidden></span>
       <button id="job-dismiss" type="button" class="btn ghost small">Dismiss</button>
     </div>
     <pre id="job-log" class="job-log" aria-label="ffmpeg log"></pre>
   </div>
+  <dialog id="delete-dialog" class="modal" aria-labelledby="delete-dialog-title">
+    <div class="modal-card">
+      <h2 id="delete-dialog-title">Delete source files?</h2>
+      <p id="delete-dialog-text" class="modal-text">The following source files and directories will be permanently deleted.</p>
+      <p class="modal-reminder">⚠ Make sure you have inspected the resulting output file and confirmed it is correct before deleting the sources.</p>
+      <div id="delete-dialog-body" class="delete-body"></div>
+      <p id="delete-dialog-error" class="file-note error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button id="delete-cancel" type="button" class="btn ghost">Cancel</button>
+        <button id="delete-confirm" type="button" class="btn danger">Delete Permanently</button>
+      </div>
+    </div>
+  </dialog>
   <footer class="footer">
     <button id="convert" type="button" class="btn" disabled>Convert</button>
     <button id="show-config" type="button" class="btn ghost" aria-expanded="false" aria-controls="config-drawer">Show config</button>

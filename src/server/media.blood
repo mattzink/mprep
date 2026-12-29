@@ -105,6 +105,12 @@ service Media {
 
     @http.post(path: "/api/jobs/{id}/cancel")
     fn cancel(id: u64) -> JobReply
+
+    @http.get(path: "/api/jobs/{id}/sources")
+    fn sources(id: u64) -> SourceListReply
+
+    @http.post(path: "/api/jobs/{id}/sources/delete")
+    fn delete_sources(id: u64) -> SourceListReply
 }
 
 /// The defaults for a freshly analyzed file, with the title seeded
@@ -374,6 +380,7 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
             argv: built.clone()
             output_path: final_abs
             chapter_path: chapter_abs
+            sources: mapping.source_files(analysis, choice)
         })
         WriteReply { ok: true, error: "", job: job, output: final_rel, argv: built }
     }
@@ -384,5 +391,13 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
 
     fn cancel(id: u64) -> JobReply {
         Jobs.cancel(id)
+    }
+
+    fn sources(id: u64) -> SourceListReply {
+        source_list_reply(root, id, false)
+    }
+
+    fn delete_sources(id: u64) -> SourceListReply {
+        source_list_reply(root, id, true)
     }
 }

@@ -54,6 +54,14 @@ layer Media.Stub: Media {
             exit_code: 0
         }
     }
+
+    fn sources(_id: u64) -> SourceListReply {
+        SourceListReply { ok: true, error: "", files: ["movie.mkv"], dirs: [] }
+    }
+
+    fn delete_sources(_id: u64) -> SourceListReply {
+        SourceListReply { ok: true, error: "", files: ["movie.mkv"], dirs: [] }
+    }
 }
 
 priv fn stub_analysis() -> AnalysisReply {
@@ -406,6 +414,19 @@ test "CLI parses root, port and output format options and rejects bad usage" {
     assert bad_scheme == "err"
     let trailing_comma = try { parse_cli(["--links", "Homepage:http://home.test/,"])?; "ok" } catch { CliError { .. } => "err" }
     assert trailing_comma == "err"
+}
+
+test "job source routes return the stub plan" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let listed = api.sources(7u64)?
+        assert listed.ok
+        assert listed.files.len() == 1
+        assert listed.files[0] == "movie.mkv"
+        let removed = api.delete_sources(7u64)?
+        assert removed.ok
+        assert removed.files[0] == "movie.mkv"
+    }
 }
 
 test "lookup route returns matches from the layer" {

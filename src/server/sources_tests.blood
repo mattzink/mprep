@@ -1,0 +1,44 @@
+namespace server
+
+test "source planning removes files and cascading empty directories" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/Show/disc1")?
+        std.sys.Fs.write("/media/Show/disc1/movie.mkv", [1u8])?
+        std.sys.Fs.write("/media/Show/disc1/movie.srt", [1u8])?
+        let (files, dirs) = plan_source_deletion("/media", ["Show/disc1/movie.mkv", "Show/disc1/movie.srt"])
+        assert files.len() == 2
+        assert dirs.len() == 2
+        assert dirs[0] == "Show/disc1"
+        assert dirs[1] == "Show"
+    }
+}
+
+test "source planning keeps directories with other entries" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/a/b")?
+        std.sys.Fs.write("/media/a/b/movie.mkv", [1u8])?
+        std.sys.Fs.write("/media/a/b/output.mkv", [1u8])?
+        std.sys.Fs.write("/media/a/keep.txt", [1u8])?
+        let (files, dirs) = plan_source_deletion("/media", ["a/b/movie.mkv", "../escape.mkv", "missing.mkv"])
+        assert files.len() == 1
+        assert files[0] == "a/b/movie.mkv"
+        assert dirs.len() == 0
+    }
+}
+
+test "source deletion removes planned files and directories" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/media/incoming/sub")?
+        std.sys.Fs.write("/media/incoming/sub/movie.mkv", [1u8])?
+        std.sys.Fs.write("/media/keep.mkv", [1u8])?
+        let reply = delete_source_plan("/media", ["incoming/sub/movie.mkv"])
+        assert reply.ok
+        assert reply.error == ""
+        assert reply.files.len() == 1
+        assert reply.dirs.len() == 2
+        assert !std.sys.Fs.exists("/media/incoming/sub/movie.mkv")?
+        assert !std.sys.Fs.exists("/media/incoming/sub")?
+        assert !std.sys.Fs.exists("/media/incoming")?
+        assert std.sys.Fs.exists("/media/keep.mkv")?
+    }
+}

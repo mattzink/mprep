@@ -211,9 +211,10 @@ resolved argv is validated by the shared builder before any file is created
 job), the cleaned chapters are rewritten with the mapping's chapter titles
 (defaulting to `Chapter 1`, `Chapter 2`, …) and written to a job-unique temp
 file (`<output-stem>.temp_chapters.txt` beside the output — unique so queued
-jobs in one directory cannot clobber each other), and a job is enqueued. A rejected
-write answers `{ ok: false, error }`; a queued one answers `{ ok, job, output,
-argv }` with the resolved output name and exact argv.
+jobs in one directory cannot clobber each other), and a job is enqueued with
+its root-relative source files (the input plus external SRTs included by the
+mapping). A rejected write answers `{ ok: false, error }`; a queued one answers
+`{ ok, job, output, argv }` with the resolved output name and exact argv.
 
 The `Jobs` service holds the queue and records in a shared mutex; one job
 runs at a time. The server opens a `SIGTERM`/`SIGINT` watcher and runs
@@ -232,6 +233,15 @@ process group and marks it `cancelling` until the runner reaps it as
 signal, with the exit code and an error message) and `cancelled`. Every
 terminal path removes the temp chapter file and log file; failed and cancelled
 jobs also remove any partial output file so nothing broken is left behind.
+
+A `done` job exposes its recorded source files for permanent deletion. `GET
+/api/jobs/{id}/sources` plans the removal against current directory listings:
+the existing source files plus every directory (deepest first) that would
+become empty once those files are gone, stopping before any directory that
+holds another file or the output. `POST /api/jobs/{id}/sources/delete`
+recomputes the plan and removes the files, then the empty directories;
+unknown or non-`done` jobs answer `ok: false`, and only paths contained under
+the media root are touched.
 
 At startup the server sweeps stale `.temp_chapters.txt` and
 `.temp_chapters.txt.log` files under the media root (left by a crash or
@@ -413,8 +423,20 @@ mapping to `/api/write` and opens the job drawer above the footer: state label
 resolved output name (the FILE section's output box updates to the server's
 resolved counter name), the command line plus the streamed ffmpeg log lines
 (auto-scrolled), a Cancel button while the job is active and Dismiss when
-done. When a job reaches a terminal state the preview refreshes, so the
-output-exists warning reflects the newly written file.
+done. Only after a successful (`Done`) conversion a red warning-prefixed **⚠️
+Delete Sources** button appears left of Dismiss; pressing it opens a
+confirmation dialog listing the
+source files and any directories that would become empty (the server's
+deletion plan), beside a reminder to confirm the resulting output is correct
+first; Cancel closes the dialog without touching files; confirming deletes the files and empty
+directories, hides the button, shows `Sources deleted` in the same right-side
+slot where the button was, and — when the active input file was one of the
+deleted sources — marks the input Path box with `⚠ No media file at this
+path` (disabling Convert until another file is chosen). Loading a different
+input file path automatically dismisses the job drawer so its output and log
+cannot be mistaken for the newly selected file's conversion. When a job
+reaches a terminal state the preview refreshes, so the output-exists warning
+reflects the newly written file.
 
 ## Server routes
 
@@ -436,7 +458,11 @@ output-exists warning reflects the newly written file.
   fresh analysis, output path resolution (never overwrite), validation, temp
   chapter file, queued job.
 - `GET /api/jobs/{id}` — `{ id, state, output, argv, log, error, exit_code }`;
-  `POST /api/jobs/{id}/cancel` — cancels a queued/running job.
+  `POST /api/jobs/{id}/cancel` — cancels a queued/running job;
+  `GET /api/jobs/{id}/sources` — `{ ok, error, files, dirs }` for a successful
+  job (source files and directories that would become empty);
+  `POST /api/jobs/{id}/sources/delete` — permanently removes that plan and
+  answers with the deleted files and directories.
 - `/`, `/index.html`, `/styles.css`, `/app.js` — the static frontend from
   `web`, served by a
   wrapping `http.App` layer that forwards every other path to the API app.

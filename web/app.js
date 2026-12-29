@@ -390,6 +390,7 @@ async function startConvert() {
       log: [],
       error: '',
       exit_code: 0,
+      sourcesDeleted: false,
     };
     renderJob();
     pollJob(reply.job);
@@ -473,6 +474,11 @@ function renderJob() {
   stateEl.textContent = label;
   stateEl.className = `job-state ${job.state || ''}`;
   $('job-output').textContent = job.output ? `→ ${job.output}` : '';
+  const noteEl = $('job-note');
+  if (noteEl) {
+    noteEl.hidden = !job.sourcesDeleted;
+    noteEl.textContent = job.sourcesDeleted ? 'Sources deleted' : '';
+  }
   const lines = [];
   if (job.argv && job.argv.length > 0) lines.push(`$ ffmpeg ${shellJoin(job.argv)}`);
   for (const line of job.log || []) lines.push(line);
@@ -480,7 +486,127 @@ function renderJob() {
   logEl.textContent = lines.join('\n');
   logEl.scrollTop = logEl.scrollHeight;
   $('job-cancel').hidden = !isActiveJob(job.state);
+  const deleteBtn = $('job-delete-sources');
+  if (deleteBtn) deleteBtn.hidden = !(job.state === 'done' && !job.sourcesDeleted);
   $('job-dismiss').hidden = false;
+}
+
+// --- post-conversion source deletion
+
+let deleteDialogJob = 0;
+let deleteDialogBusy = false;
+
+function setDeleteError(message) {
+  const el = $('delete-dialog-error');
+  if (!el) return;
+  el.hidden = !message;
+  el.textContent = message ? `⚠ ${message}` : '';
+}
+
+function renderDeletePlan(files, dirs) {
+  const body = $('delete-dialog-body');
+  if (!body) return 0;
+  body.replaceChildren();
+  if (files.length === 0 && dirs.length === 0) return 0;
+  if (files.length > 0) {
+    body.append(h('h3', { class: 'delete-heading' }, 'Source files'));
+    body.append(h('ul', { class: 'delete-list' },
+      ...files.map((name) => h('li', {}, name))));
+  }
+  if (dirs.length > 0) {
+    body.append(h('h3', { class: 'delete-heading' }, 'Directories that will become empty'));
+    body.append(h('ul', { class: 'delete-list' },
+      ...dirs.map((name) => h('li', { class: 'dir' }, `${name}/`))));
+  }
+  return files.length + dirs.length;
+}
+
+async function openDeleteSources() {
+  if (!state.job || state.job.state !== 'done' || state.job.sourcesDeleted) return;
+  const id = state.job.id;
+  deleteDialogJob = id;
+  deleteDialogBusy = false;
+  const dialog = $('delete-dialog');
+  const body = $('delete-dialog-body');
+  const confirm = $('delete-confirm');
+  setDeleteError('');
+  $('delete-dialog-text').textContent = 'The following source files and directories will be permanently deleted. This cannot be undone.';
+  body.replaceChildren(h('p', { class: 'modal-text' }, 'Loading source files…'));
+  confirm.disabled = true;
+  confirm.textContent = 'Delete Permanently';
+  if (!dialog.open) dialog.showModal();
+  try {
+    const res = await fetch(`/api/jobs/${id}/sources`);
+    if (!res.ok) throw new Error(`source list failed (${res.status})`);
+    const reply = await res.json();
+    if (deleteDialogJob !== id) return;
+    if (!reply.ok) {
+      body.replaceChildren();
+      setDeleteError(reply.error || 'Could not list source files');
+      return;
+    }
+    const files = Array.isArray(reply.files) ? reply.files : [];
+    const dirs = Array.isArray(reply.dirs) ? reply.dirs : [];
+    const count = renderDeletePlan(files, dirs);
+    if (count === 0) {
+      $('delete-dialog-text').textContent = 'There are no source files or empty directories left to delete.';
+      confirm.disabled = true;
+    } else {
+      confirm.disabled = false;
+    }
+  } catch (err) {
+    if (deleteDialogJob !== id) return;
+    body.replaceChildren();
+    setDeleteError(String(err?.message ?? err));
+  }
+}
+
+async function confirmDeleteSources() {
+  const id = deleteDialogJob;
+  if (!id || deleteDialogBusy) return;
+  if (!state.job || state.job.id !== id || state.job.state !== 'done') return;
+  deleteDialogBusy = true;
+  const confirm = $('delete-confirm');
+  confirm.disabled = true;
+  confirm.textContent = 'Deleting…';
+  setDeleteError('');
+  try {
+    const res = await fetch(`/api/jobs/${id}/sources/delete`, { method: 'POST' });
+    if (!res.ok) throw new Error(`delete request failed (${res.status})`);
+    const reply = await res.json();
+    if (!reply.ok) {
+      deleteDialogBusy = false;
+      confirm.disabled = false;
+      confirm.textContent = 'Delete Permanently';
+      setDeleteError(reply.error || 'Could not delete source files');
+      return;
+    }
+    deleteDialogBusy = false;
+    $('delete-dialog').close();
+    const removedFiles = Array.isArray(reply.files) ? reply.files : [];
+    if (removedFiles.length > 0) {
+      state.files = state.files.filter((f) => !removedFiles.includes(f));
+    }
+    const activeFile = state.current || state.analysis?.file || '';
+    const activeDeleted = !!activeFile && removedFiles.some((f) => f === activeFile)
+      || (!!state.current && removedFiles.includes(state.current));
+    if (activeDeleted && state.current) {
+      state.pathIssue = { path: state.current, message: 'No media file at this path' };
+    }
+    if (state.job && state.job.id === id) {
+      state.job.sourcesDeleted = true;
+      renderJob();
+    }
+    if (activeDeleted) {
+      renderPanels();
+    }
+    flashStatus('Sources deleted');
+  } catch (err) {
+    deleteDialogBusy = false;
+    confirm.disabled = false;
+    confirm.textContent = 'Delete Permanently';
+    setDeleteError(String(err?.message ?? err));
+  }
 }
 
 // --- preview
@@ -1185,6 +1311,9 @@ async function loadFile(name) {
   const target = String(name ?? '').trim();
   if (!target || target === state.pendingPath) return;
   if (target === state.current && !state.pathIssue) return;
+  // A different input file starts a new context; dismiss any prior job
+  // output so it cannot be mistaken for this file's conversion.
+  dismissJob();
   state.pickerOpen = false;
   state.pathIssue = null;
   state.writeError = '';
@@ -1270,6 +1399,13 @@ function wireStaticControls() {
   $('convert').addEventListener('click', startConvert);
   $('job-cancel').addEventListener('click', cancelJob);
   $('job-dismiss').addEventListener('click', dismissJob);
+  $('job-delete-sources').addEventListener('click', openDeleteSources);
+  $('delete-cancel').addEventListener('click', () => $('delete-dialog').close());
+  $('delete-confirm').addEventListener('click', confirmDeleteSources);
+  $('delete-dialog').addEventListener('close', () => {
+    deleteDialogJob = 0;
+    deleteDialogBusy = false;
+  });
   window.addEventListener('resize', () => updateConfig());
   // Clicking outside the path field (or Escape) closes the picker dropdown.
   document.addEventListener('click', (e) => {
