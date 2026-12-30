@@ -221,7 +221,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Process.exit(0u8)
             return
         }
-        provide { std.sys.ProcSys, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format, options.links), Media.Http.App, UiStatic } {
+        provide { std.sys.ProcSys, tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), Jobs.Live, Media.Live(options.root, options.output_format, options.links), Media.Http.App, UiStatic } {
             let port = options.port
             let swept = try { sweep_stale_temp_files(options.root)? } catch {
                 std.sys.IoError { .. } => 0u64
