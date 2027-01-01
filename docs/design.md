@@ -21,11 +21,13 @@ server-side.
   `std.sys.spawn_io`, capturing output and reaping children without traps.
 - The **frontend** (`web`) is plain HTML, CSS and vanilla JavaScript — one
   static page with one ES module, no framework, no npm and no build step. The
-  server's static layer serves it at `/` and the root asset paths directly from the source tree.
+  server's static layer serves it at `/` and the root asset paths directly
+  from the source tree with `Cache-Control: no-store` so a reload picks up
+  frontend edits instead of reusing a stale module.
 - The **mapping core** (`src/mapping`) is pure Blood. It carries the typed
   analysis shapes and parsers, the directory-level picks, the default mapping
   and the command builder — validation, argv generation with the output-index
-  arithmetic, and never-overwrite output naming. The server exposes it to the
+  arithmetic, and generated output naming. The server exposes it to the
   frontend through two endpoints, so the UI's command preview and the Write
   path are the same code and the rules never reimplement in JavaScript.
 
@@ -147,10 +149,13 @@ as `mov_text`); MP4 rejects copying a subtitle that is not already
 rejected with `Output needs an .mkv or .mp4 file name`. Audio and video stream
 rules stay the same in both containers.
 
-Output naming is pure: stem + `.mkv` beside the input, counter suffix while
-the name is taken, with the directory's existing names passed in rather than
-checked on disk (the UI uses the same resolver to seed its default output
-path, and warns when an edited path already exists). A lookup match also
+Generated output naming is pure: stem + `.mkv` beside the input, counter
+suffix while the name is taken (continuing a trailing `-N` suffix at `N + 1`
+so `movie-1.mkv` continues to `movie-2.mkv` rather than stacking suffixes),
+with the directory's existing names passed in rather than checked on disk.
+The UI uses the same resolver to seed a fresh file's default output path and
+shows an amber warning when the chosen path already exists; Convert then
+overwrites that chosen file. A lookup match also
 proposes a title/year naming pattern through the same package, by default
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>` (the server adds a
 `-1`, `-2`, … suffix before the extension when the proposed path already
@@ -202,19 +207,22 @@ a decimal string where Matroska stays numeric, and the parser accepts both.
 
 `POST /api/write` takes `{ file, mapping }`. The server re-analyzes the input
 (probe + chapter extraction) fresh, so validation never trusts a stale probe.
-It then resolves the mapping's output path under the media root and **never
-overwrites**: the chosen name is passed through `resolve_named_output` against
-the output directory's entries plus the output paths reserved by queued and
-running jobs, so a collision becomes `movie-1.mkv`, `movie-2.mkv`, … The
-resolved argv is validated by the shared builder before any file is created
-(bad container/subtitle combinations are rejected with their reason and no
-job), the cleaned chapters are rewritten with the mapping's chapter titles
-(defaulting to `Chapter 1`, `Chapter 2`, …) and written to a job-unique temp
-file (`<output-stem>.temp_chapters.txt` beside the output — unique so queued
-jobs in one directory cannot clobber each other), and a job is enqueued with
-its root-relative source files (the input plus external SRTs included by the
-mapping). A rejected write answers `{ ok: false, error }`; a queued one answers
-`{ ok, job, output, argv }` with the resolved output name and exact argv.
+It then resolves the mapping's output path under the media root and writes to
+that chosen path, overwriting an existing file (the preview flags it with the
+amber `output_exists` warning first, and ffmpeg runs with `-y`). Default
+mappings still seed a counter-resolved free name, and lookup-proposed paths
+still avoid existing and reserved queued/running outputs, but an explicit or
+carried-over output path is honored as-is. The argv is validated by the
+shared builder before any file is created (bad container/subtitle combinations
+are rejected with their reason and no job), the cleaned chapters are rewritten
+with the mapping's chapter titles (defaulting to `Chapter 1`, `Chapter 2`, …)
+and written to a job-unique temp file beside the output
+(`<output-stem>.temp_chapters.txt`, with a counter suffix when needed so
+queued jobs in one directory cannot clobber each other), and a job is enqueued
+with its root-relative source files (the input plus external SRTs included by
+the mapping). A rejected write answers `{ ok: false, error }`; a queued one
+answers `{ ok, job, output, argv }` with the chosen output name and exact
+argv.
 
 The `Jobs` service holds the queue and records in a shared mutex; one job
 runs at a time. The server opens a `SIGTERM`/`SIGINT` watcher and runs
@@ -243,8 +251,8 @@ recomputes the plan and removes the files, then the empty directories;
 unknown or non-`done` jobs answer `ok: false`, and only paths contained under
 the media root are touched.
 
-At startup the server sweeps stale `.temp_chapters.txt` and
-`.temp_chapters.txt.log` files under the media root (left by a crash or
+At startup the server sweeps stale `.temp_chapters.txt` / `.temp_chapters-N.txt`
+files and their `.log` siblings under the media root (left by a crash or
 `SIGKILL`) and logs how many it removed; ordinary media and output files are
 never touched. On `SIGTERM` or `SIGINT`, the server drains in-flight HTTP
 connections (the 5-second `drain_ms` window), logs `mprep stopping`, then
@@ -305,7 +313,7 @@ file's own path (`⚠ Output path cannot be the same as the input file`) is
 also a red error because ffmpeg cannot edit a file in place; when it already
 resolves to another file under the media root
 (`output_exists`) it gets an amber warning border and note (`⚠ This output
-file already exists`) that Convert may ignore; when its directory part does
+file already exists`), and Convert overwrites that file; when its directory part does
 not exist under the media root (`output_missing_dir`) it gets an amber
 warning note naming that directory (`⚠ Output directory 'new/nested' does
 not exist and will be created`) while Convert stays available, and the write
@@ -420,8 +428,8 @@ with its reason. The job drawer's command line uses the same shell quoting. The 
 note for mapping rejections with no path box of their own. Convert posts the
 mapping to `/api/write` and opens the job drawer above the footer: state label
 (Queued / Running… / Cancelling… / Done / Failed: reason / Cancelled), the
-resolved output name (the FILE section's output box updates to the server's
-resolved counter name), the command line plus the streamed ffmpeg log lines
+chosen output name (the FILE section's output box reflects the server's queued
+path), the command line plus the streamed ffmpeg log lines
 (auto-scrolled), a Cancel button while the job is active and Dismiss when
 done. Only after a successful (`Done`) conversion a red warning-prefixed **⚠️
 Delete Sources** button appears left of Dismiss; pressing it opens a
@@ -455,8 +463,8 @@ reflects the newly written file.
   title/year/synopsis candidates ranked against the embedded title and file
   name.
 - `POST /api/write` — `{ file, mapping }` → `{ ok, error, job, output, argv }`:
-  fresh analysis, output path resolution (never overwrite), validation, temp
-  chapter file, queued job.
+  fresh analysis, chosen output path (overwriting an existing file),
+  validation, job-unique temp chapter file, queued job.
 - `GET /api/jobs/{id}` — `{ id, state, output, argv, log, error, exit_code }`;
   `POST /api/jobs/{id}/cancel` — cancels a queued/running job;
   `GET /api/jobs/{id}/sources` — `{ ok, error, files, dirs }` for a successful

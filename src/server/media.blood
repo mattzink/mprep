@@ -36,11 +36,12 @@ pub struct CommandRequest {
 /// rejected — a rejected mapping is a normal answer, not a failed request.
 /// `output_error` names a bad output path separately so the UI can flag the
 /// output box (bad extension/characters or the input file itself);
-/// `output_exists` is true when the chosen output path
-/// already names a file under the media root; `output_missing_dir` names the
-/// directory part of the output path when it does not exist yet (empty when
-/// it exists or there is no directory part). `matched_output` is the
-/// title/year + resolution + first mapped audio name a lookup match proposes.
+/// `output_exists` is true when the chosen output path already names a file
+/// under the media root (the UI shows an amber warning and the write
+/// overwrites it); `output_missing_dir` names the directory part of the
+/// output path when it does not exist yet (empty when it exists or there is
+/// no directory part). `matched_output` is the title/year + resolution +
+/// first mapped audio name a lookup match proposes.
 @derive(std.Json)
 pub struct CommandReply {
     pub ok: bool
@@ -56,15 +57,16 @@ pub struct CommandReply {
 }
 
 /// The write request: the input file and the user's mapping. The server
-/// re-probes the file, validates the mapping, resolves a free output path,
-/// writes the cleaned chapter file and queues an ffmpeg job.
+/// re-probes the file, validates the mapping, uses the chosen output path
+/// (overwriting an existing file), writes the cleaned chapter file and
+/// queues an ffmpeg job.
 @derive(std.Json)
 pub struct WriteRequest {
     pub file: str
     pub mapping: mapping.UserMapping
 }
 
-/// The queued job: its id, the resolved output path (root-relative) and the
+/// The queued job: its id, the chosen output path (root-relative) and the
 /// exact argv the runner will execute. A rejected request has ok=false and
 /// an error message instead of a job.
 @derive(std.Json)
@@ -330,35 +332,28 @@ layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media 
             return write_error("Output path cannot be the same as the input file")
         }
         let out_dir_rel = mapping.file_dir(desired)
-        let out_name = mapping.file_basename(desired)
         let out_parent_abs = if out_dir_rel.len() == 0 { root.clone() } else { std.path.join(root, out_dir_rel) }
         let parent_exists = try { std.sys.Fs.exists(out_parent_abs)? } catch {
             std.sys.IoError { .. } => false
         }
-        let taken: Vec<str> = []
+        let existing: Vec<str> = []
         if parent_exists {
             let listed = try { std.sys.Fs.list(out_parent_abs)? } catch {
                 std.sys.IoError { .. } => return write_error("Could not list the output directory")
             }
             for entry in listed {
-                taken.push(entry.name.clone())
+                existing.push(entry.name.clone())
             }
         }
-        let reserved = Jobs.reserved_outputs()
-        for i in 0..reserved.len() {
-            let r = reserved[i]
-            if mapping.file_dir(r) == out_dir_rel {
-                taken.push(mapping.file_basename(r))
-            }
-        }
-        let final_rel = mapping.resolve_named_output(out_dir_rel, out_name, taken)
+        let final_rel = desired.clone()
         let .Some(final_abs) = mapping.resolve_under(root, final_rel) else {
             return write_error("The output path must stay under the media root")
         }
         let .Some(input_abs) = mapping.resolve_under(root, req.file) else {
             return write_error("File not found")
         }
-        let chapter_name = "${mapping.file_stem(final_rel)}.temp_chapters.txt"
+        let chapter_base = "${mapping.file_stem(final_rel)}.temp_chapters.txt"
+        let chapter_name = mapping.resolve_named_output("", chapter_base, existing)
         let chapter_abs = std.path.join(out_parent_abs, chapter_name)
         let srts: Vec<str> = []
         for i in 0..analysis.external_srt.len() {

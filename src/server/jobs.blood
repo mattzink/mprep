@@ -1,5 +1,5 @@
 /// The conversion job runner: one ffmpeg job at a time, later requests
-/// queued. A queued job carries its resolved output, argv and chapter file;
+/// queued. A queued job carries its chosen output, argv and chapter file;
 /// the server's reactor tick starts the next job, forwards ffmpeg's merged
 /// output from a temp log file into the job record, reaps the process, and
 /// cleans the temp chapter and log files on every exit path (done, failed or
@@ -10,12 +10,12 @@
 namespace server
 
 pub struct JobSpec {
-    /// The resolved output path as shown to the user (root-relative).
+    /// The chosen output path as shown to the user (root-relative).
     pub output: str
     /// ffmpeg argv without the program name.
     pub argv: Vec<str>
-    /// The resolved output file path on disk (removed when a job fails or is
-    /// cancelled so no partial output is left behind).
+    /// The chosen output file path on disk (overwritten by ffmpeg; removed
+    /// when a job fails or is cancelled so no partial output is left behind).
     pub output_path: str
     /// The cleaned chapter file the command's second input points at; also
     /// anchors the temp log file and is removed when the job ends.
@@ -40,8 +40,8 @@ service Jobs {
     fn enqueue(spec: JobSpec) -> u64
     fn status(id: u64) -> JobReply
     fn cancel(id: u64) -> JobReply
-    /// Output paths claimed by queued/running jobs, so a new write's
-    /// collision check can avoid names already promised to the queue.
+    /// Output paths claimed by queued/running jobs, so lookup-proposed paths
+    /// can avoid names already promised to the queue.
     fn reserved_outputs() -> Vec<str>
     /// The root-relative source files recorded for a job (empty when unknown).
     fn source_paths(id: u64) -> Vec<str>

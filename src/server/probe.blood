@@ -64,10 +64,18 @@ pub fn list_media(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.Io
     out
 }
 
+priv fn is_temp_chapter_artifact(name: str) -> bool {
+    if name.ends_with(".temp_chapters.txt") || name.ends_with(".temp_chapters.txt.log") {
+        return true
+    }
+    name.contains(".temp_chapters-") && (name.ends_with(".txt") || name.ends_with(".txt.log"))
+}
+
 /// Remove temp chapter and job-log files left in the media root by an
 /// interrupted run (crash, SIGKILL or older builds). Only mprep's own
-/// `.temp_chapters.txt` / `.temp_chapters.txt.log` names are touched; normal
-/// media and output files stay alone. Returns how many files were removed.
+/// `.temp_chapters.txt` / `.temp_chapters-N.txt` names and their `.log`
+/// siblings are touched; normal media and output files stay alone. Returns
+/// how many files were removed.
 pub fn sweep_stale_temp_files(root: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let removed = 0u64
     let stack: Vec<str> = []
@@ -79,7 +87,7 @@ pub fn sweep_stale_temp_files(root: str) -> u64 needs { std.sys.Fs } fails { std
             let path = std.path.join(dir, entry.name)
             if entry.kind is .Dir {
                 stack.push(path)
-            } else if entry.kind is .File && (entry.name.ends_with(".temp_chapters.txt") || entry.name.ends_with(".temp_chapters.txt.log")) {
+            } else if entry.kind is .File && is_temp_chapter_artifact(entry.name) {
                 let deleted = try {
                     std.sys.Fs.remove(path)?
                     true

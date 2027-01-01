@@ -43,11 +43,10 @@ API — sits in a readonly textarea drawer behind the footer's Show config
 button (natively selectable and copyable, shell-quoted so arguments with
 spaces paste safely); errors are red and disable the
 Convert button (including an output path that names the input file itself;
-an existing output file or a missing output directory is an amber warning;
-missing directories are created recursively during Convert);
-pressing Convert runs ffmpeg through a one-at-a-time job queue
-with live log capture, Cancel, counter-resolved never-overwrite output naming,
-and temp-file cleanup; a successful conversion offers ⚠️ Delete Sources beside
+an existing output file is an amber warning and Convert overwrites it; a
+missing output directory is an amber warning and is created recursively during
+Convert); pressing Convert runs ffmpeg through a one-at-a-time job queue
+with live log capture, Cancel, and temp-file cleanup; a successful conversion offers ⚠️ Delete Sources beside
 Dismiss, opens a confirmation listing the source files and directories that
 would become empty, permanently removes them on confirmation, and shows
 `Sources deleted` in the job drawer and flags the deleted active input path as

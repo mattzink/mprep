@@ -18,7 +18,7 @@ layer UiStatic: http.App needs { http.App, std.sys.Fs } {
             std.Malformed { .. } => return http.Response.status(404u16)
         }
         if path == "/" || path == "/index.html" || path == "/styles.css" || path == "/app.js" {
-            return http.serve_file(std.path.OsPath.from_str(UI_ROOT), path, req, http.FileOptions {})
+            return http.serve_file(std.path.OsPath.from_str(UI_ROOT), path, req, http.FileOptions { cache_control: Option.Some("no-store") })
         }
         http.App.handle(mut req)
     }

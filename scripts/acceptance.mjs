@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Acceptance harness: boots the built server against a scratch copy of the
 // synthetic fixtures and drives the write path end to end — analysis, command
-// validation, real ffmpeg conversion through the job queue, counter-resolved
-// output names, captured logs, cancellation, and temp-file cleanup — then
-// verifies produced media with ffprobe. Never touches the user's real library.
+// validation, real ffmpeg conversion through the job queue, overwrite and
+// lookup counter behavior, captured logs, cancellation, and temp-file cleanup
+// — then verifies produced media with ffprobe. Never touches the user's real library.
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -147,10 +147,12 @@ try {
   const rootPage = await fetch(`${base}/`)
   const rootHtml = await rootPage.text()
   check(rootPage.status === 200 && rootHtml.includes('/app.js'), 'root URL serves the UI')
+  check(rootPage.headers.get('cache-control') === 'no-store', 'root UI is served no-store')
   check(rootHtml.includes('id="top-links"'), 'root UI carries the top-links container')
   for (const asset of ['/styles.css', '/app.js']) {
     const res = await fetch(base + asset)
     check(res.status === 200, `${asset} is served`)
+    check(res.headers.get('cache-control') === 'no-store', `${asset} is served no-store`)
   }
   for (const old of ['/ui', '/ui/']) {
     const oldUi = await fetch(base + old)
@@ -249,13 +251,19 @@ try {
   check((noChaptersProbe?.chapters ?? []).length === 0, `skipped chapters absent from output, got ${(noChaptersProbe?.chapters ?? []).length}`)
   info('chapter skip')
 
-  // 2. A requested existing name gets a counter; nothing is overwritten.
-  const clash = { ...mapping, output: 'movie-chapters.mkv' }
+  // 2. A requested existing name is overwritten in place; the preview reports
+  // the existing file so the UI can show its amber warning.
+  const overwriteName = 'movie-chapters.mkv'
+  writeFileSync(join(MEDIA, overwriteName), 'stale output')
+  const clash = { ...mapping, output: overwriteName }
+  const clashPreview = await post('/api/command', { analysis: analysis.analysis, mapping: clash })
+  check(clashPreview.output_exists, 'preview reports the existing output file')
   const clashWrite = await post('/api/write', { file: 'movie.mkv', mapping: clash })
-  check(clashWrite.ok && clashWrite.output === 'movie-chapters-1.mkv', `existing name resolved to movie-chapters-1.mkv, got ${clashWrite.output}`)
+  check(clashWrite.ok && clashWrite.output === overwriteName, `existing path kept as ${overwriteName}, got ${clashWrite.output}`)
   const clashJob = await waitJob(clashWrite.job)
-  check(clashJob.state === 'done' && existsSync(join(MEDIA, 'movie-chapters-1.mkv')), 'counter-resolved output written')
-  info('output name counter resolution')
+  check(clashJob.state === 'done' && statSync(join(MEDIA, overwriteName)).size > 'stale output'.length, 'existing output overwritten in place')
+  check(probe(join(MEDIA, overwriteName)) !== null, 'overwritten output is valid media')
+  info('existing output overwrite')
 
   // 2b. Missing nested output directories are reported by the preview and
   // created recursively by the write path.
@@ -330,16 +338,17 @@ try {
   check(tempArtifacts().length === 0, 'rejected mapping left no temp files')
   info('invalid mapping rejection')
 
-  // 4. Two writes queued back-to-back both finish with distinct outputs.
+  // 4. Two writes queued back-to-back to the same output both finish in turn
+  // with distinct temp chapter files, the later job overwriting the earlier.
   const mp4 = await post('/api/analysis', { file: 'movie.mp4' })
   const queuedA = await post('/api/write', { file: 'movie.mp4', mapping: mp4.default_mapping })
   const queuedB = await post('/api/write', { file: 'movie.mp4', mapping: mp4.default_mapping })
   check(queuedA.ok && queuedB.ok, 'both queued writes accepted')
   check(queuedA.job !== queuedB.job, 'queued writes have distinct jobs')
-  check(queuedA.output !== queuedB.output, `queued outputs distinct: ${queuedA.output} / ${queuedB.output}`)
+  check(queuedA.output === queuedB.output, `queued writes target the same output: ${queuedA.output} / ${queuedB.output}`)
   const [jobA, jobB] = await Promise.all([waitJob(queuedA.job), waitJob(queuedB.job)])
   check(jobA.state === 'done' && jobB.state === 'done', 'both queued jobs finished done')
-  check(existsSync(join(MEDIA, queuedA.output)) && existsSync(join(MEDIA, queuedB.output)), 'both queued outputs exist')
+  check(existsSync(join(MEDIA, queuedA.output)) && probe(join(MEDIA, queuedA.output)) !== null, 'overwritten queued output exists and is valid')
   check(tempArtifacts().length === 0, 'queue left no temp files')
   info('queued jobs')
 

@@ -355,7 +355,7 @@ function jobFromReply(reply) {
 async function startConvert() {
   if (!state.analysis || state.writing) return;
   if (state.pendingPath || state.pathIssue || !state.preview.ok || state.preview.output_error
-      || state.preview.output_exists || state.preview.args.length === 0) {
+      || state.preview.args.length === 0) {
     return;
   }
   state.writing = true;
@@ -376,7 +376,7 @@ async function startConvert() {
       updateActionState();
       return;
     }
-    // The server resolves collisions with a counter; reflect the final name.
+    // Reflect the output path the server actually queued.
     if (reply.output && reply.output !== state.mapping.output) {
       state.mapping.output = reply.output;
       state.defaultOutput = reply.output;
@@ -700,7 +700,7 @@ function updateTrackTitles() {
 // while the typed path is not a media file in the library (checked as you
 // type against /api/files), the output while the name does not fit the
 // container (a red error) or already exists (an amber warning that Convert
-// may ignore). The Convert button stays disabled until every error is clear.
+// will overwrite). The Convert button stays disabled until every error is clear.
 function updatePathWarning() {
   const issue = state.pathIssue;
   const input = document.querySelector('[data-key="file:path"]');

@@ -49,15 +49,15 @@ as they land.
   a scratch copy of `tmp/fixtures` under `tmp/acceptance/` and drives the
   write path end to end: file listing and analysis, the configured `/api/links`
   reply and top-links container in the served page, a default conversion
-  through the job queue with ffmpeg log capture, counter-resolved output names
-  (nothing overwritten), a nested missing output directory reported by the
-  preview and created recursively by the write path, the input file's own
-  path rejected as an output by both preview and write, a lookup-proposed
-  output path incremented past existing files, a successful job's source
-  deletion plan (input, included SRT and emptied directory) executed while a
-  cancelled job offers none, an invalid mapping
-  rejected before any job, two queued writes producing distinct outputs,
-  cancellation of an active job
+  through the job queue with ffmpeg log capture, an existing output path
+  overwritten in place after the preview flags it, a nested missing output
+  directory reported by the preview and created recursively by the write path,
+  the input file's own path rejected as an output by both preview and write, a
+  lookup-proposed output path incremented past existing files, a successful
+  job's source deletion plan (input, included SRT and emptied directory)
+  executed while a cancelled job offers none, an invalid mapping
+  rejected before any job, two queued writes targeting the same output
+  completing in turn, cancellation of an active job
   removing its partial output, temp chapter/log cleanup on every path, job
   start/done/failed/cancelled summaries, CR-normalized job log lines and
   mirrored `ffmpeg` lines on stderr,
@@ -91,8 +91,8 @@ as they land.
   name` when a filename character is illegal, or with `⚠ Output path cannot
   be the same as the input file` when it names the input itself (disabling
   Convert), under its own input, another existing path such as
-  `movie-1.mkv` turns it amber with `⚠ This output file already exists` (a
-  warning Convert may ignore); typing a path with a missing directory such as
+  `movie-1.mkv` turns it amber with `⚠ This output file already exists`
+  while Convert remains enabled and overwrites that file; typing a path with a missing directory such as
   `new/nested/movie.mkv` turns it amber with `⚠ Output directory 'new/nested'
   does not exist and will be created` while Convert stays enabled and the
   conversion creates the directories recursively, and both notes can show at
@@ -145,10 +145,11 @@ as they land.
   edit, a rejected mapping shows its reason in the drawer and in red beside
   the disabled Convert button; pressing Convert runs a real conversion into
   the job drawer (Queued → Running… → Done, command and ffmpeg log lines, the
-  FILE output box updated to the resolved counter name, Cancel while active,
+  FILE output box showing the queued output path, Cancel while active,
   Dismiss when done), the output lands under the media root with its temp
   chapter/log files cleaned up, and after completion the preview refreshes so
-  an existing output shows its warning. Only a Done job shows Delete Sources
+  an existing output shows its amber warning; converting again overwrites that
+  output file. Only a Done job shows Delete Sources
   left of Dismiss; pressing it opens the confirmation dialog listing source
   files and directories that would become empty, Cancel leaves everything in
   place, and Delete Permanently removes them, hides the button, shows

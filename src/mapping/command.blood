@@ -1,6 +1,6 @@
 /// The command builder: the user's track choices plus the analysis become the
-/// exact ffmpeg argv the writer runs, plus the output-path resolution
-/// (stem + counter, never overwrite). Pure functions over the analysis types.
+/// exact ffmpeg argv the writer runs, plus output-path naming (stem + counter
+/// for generated names). Pure functions over the analysis types.
 namespace mapping
 
 /// Why a mapping was rejected. The reason is written for the user: it names
@@ -428,16 +428,52 @@ fn path_join(dir: str, name: str) -> str {
     }
 }
 
+/// Split a trailing `-N` counter off a stem, returning the base stem and
+/// the next counter value. A stem without a numeric suffix starts at 1, so
+/// `movie.mkv` goes to `movie-1.mkv`; `movie-1.mkv` continues at
+/// `movie-2.mkv` instead of stacking another suffix.
+priv fn numbered_stem(stem: str) -> (str, u64) {
+    let parts = stem.split("-")
+    if parts.len() <= 1 {
+        return (stem.clone(), 1u64)
+    }
+    let last = parts[parts.len() - 1]
+    if last.len() == 0 {
+        return (stem.clone(), 1u64)
+    }
+    for i in 0..last.len() {
+        let b = last.byte(i)
+        if b < 48u8 || b > 57u8 {
+            return (stem.clone(), 1u64)
+        }
+    }
+    let parsed = try { std.text.parse_u64(last)? } catch {
+        std.Malformed { .. } => return (stem.clone(), 1u64),
+        std.Overflow { .. } => return (stem.clone(), 1u64),
+    }
+    if parsed == std.u64.MAX {
+        return (stem.clone(), 1u64)
+    }
+    let base_parts: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        base_parts.push(parts[i].clone())
+    }
+    (std.text.join(base_parts, "-"), parsed + 1u64)
+}
+
 /// Resolve a named output file in `dir` to a free name: while the name is
 /// in `taken` a counter is inserted before the extension (movie.mkv ->
-/// movie-1.mkv, movie-2.mkv, ...). `taken` holds the directory's entry names.
+/// movie-1.mkv, movie-2.mkv, ...), continuing from a trailing `-N` suffix
+/// instead of stacking (`movie-1.mkv` -> `movie-2.mkv`). `taken` holds the
+/// directory's entry names.
 pub fn resolve_named_output(dir: str, name: str, taken: Vec<str>) -> str {
     let stem = file_stem(name)
     let ext = if name.len() > stem.len() { name[stem.len()..name.len()].clone() } else { "" }
+    let (base_stem, start_counter) = numbered_stem(stem)
     let candidate_name = name.clone()
-    let counter = 1u64
+    let counter = start_counter
     while taken.contains(candidate_name) {
-        let numbered = "${stem}-${counter}${ext}"
+        let numbered = "${base_stem}-${counter}${ext}"
         candidate_name = numbered
         counter += 1
     }

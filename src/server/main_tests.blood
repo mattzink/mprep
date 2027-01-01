@@ -203,11 +203,15 @@ test "startup sweep removes stale conversion temp files" {
         std.sys.Fs.write("/media/movie.mkv", [1u8])?
         std.sys.Fs.write("/media/old.temp_chapters.txt", [1u8])?
         std.sys.Fs.write("/media/sub/clip.temp_chapters.txt.log", [1u8])?
+        std.sys.Fs.write("/media/sub/clip.temp_chapters-1.txt", [1u8])?
+        std.sys.Fs.write("/media/sub/clip.temp_chapters-1.txt.log", [1u8])?
         std.sys.Fs.write("/media/keep.log", [1u8])?
         let removed = sweep_stale_temp_files("/media")?
-        assert removed == 2u64
+        assert removed == 4u64
         assert !std.sys.Fs.exists("/media/old.temp_chapters.txt")?
         assert !std.sys.Fs.exists("/media/sub/clip.temp_chapters.txt.log")?
+        assert !std.sys.Fs.exists("/media/sub/clip.temp_chapters-1.txt")?
+        assert !std.sys.Fs.exists("/media/sub/clip.temp_chapters-1.txt.log")?
         assert std.sys.Fs.exists("/media/movie.mkv")?
         assert std.sys.Fs.exists("/media/keep.log")?
     }

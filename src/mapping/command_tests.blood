@@ -127,6 +127,15 @@ test "named outputs keep their extension when a counter is inserted" {
     assert resolve_named_output("", "plainname", ["plainname"]) == "plainname-1"
 }
 
+test "an existing counter suffix continues instead of stacking" {
+    assert resolve_named_output("", "movie-1.mkv", ["movie.mkv", "movie-1.mkv"]) == "movie-2.mkv"
+    assert resolve_named_output("", "movie-1.mkv", ["movie-1.mkv", "movie-2.mkv"]) == "movie-3.mkv"
+    assert resolve_named_output("", "movie-2.mkv", ["movie-2.mkv"]) == "movie-3.mkv"
+    assert resolve_named_output("", "movie-1.mkv", ["other.mkv"]) == "movie-1.mkv"
+    assert resolve_named_output("", "movie-a.mkv", ["movie-a.mkv"]) == "movie-a-1.mkv"
+    assert resolve_named_output("", "movie-0.mkv", ["movie-0.mkv"]) == "movie-1.mkv"
+}
+
 test "output path defaults beside the input and uses the output override" {
     let nested = Analysis {
         streams: []
