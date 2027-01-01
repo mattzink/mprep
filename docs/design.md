@@ -167,11 +167,12 @@ first mapped video's standardized vertical resolution — a frame whose width or
 height names 2160p, 1440p, 1080p, 720p or 480p returns that standard vertical
 size (`3840×2100` → `2160p`), while a non-standard frame keeps its actual
 height (`1660×840` → `840p`) — and Audio is the first mapped audio's track-title
-override when set, otherwise its codec name including `Atmos` where relevant
-but without the channel descriptor (`Dolby TrueHD Atmos`, not `Dolby TrueHD
-Atmos 5.1`); default track titles written into the output keep the channel
-suffix. Missing year/resolution/audio segments are omitted in the default
-layout.
+override when set, otherwise its compact codec name (`AAC`, `AC3`, `EAC3`,
+`TrueHD`, `DTS`, `DTSHD`, `DTSHD-MA`, etc.) with `Atmos` appended when
+applicable, without the channel descriptor (`TrueHD Atmos`, not `TrueHD
+Atmos 5.1`); default track titles written into the output keep the full
+codec names and channel suffix (`Dolby TrueHD Atmos 7.1`). Missing
+year/resolution/audio segments are omitted in the default layout.
 Generated names sanitize filename-unsafe characters: `:`, `/`, `\` and `|`
 become ` - `, `"` becomes `'`, `?`, `*`, `<` and `>` are dropped, control
 characters are dropped (tabs/newlines become spaces), and whitespace

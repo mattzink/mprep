@@ -51,6 +51,15 @@ priv fn same(a: Vec<str>, b: Vec<str>) -> bool {
     true
 }
 
+priv fn audio_path_for(move audio: StreamInfo) -> str {
+    let a = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        audio,
+    ])
+    let choice = default_mapping(a)
+    format_output_path(a, choice, "<Audio>")
+}
+
 test "preview command uses relative names with the chapter placeholder" {
     let chaptered = Analysis {
         streams: [
@@ -182,7 +191,7 @@ test "lookup match output path uses title, year, resolution and first mapped aud
     let choice = default_mapping(a)
     choice.title = "The Matrix"
     choice.year = "1999"
-    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p Dolby TrueHD Atmos.mkv"
+    assert matched_output_path(a, choice) == "The Matrix (1999)/The Matrix (1999) 2160p TrueHD Atmos.mkv"
     assert audio_titles(a, choice)[0].title == "Dolby TrueHD Atmos 5.1"
 
     choice.tracks[1].action = "skip"
@@ -236,6 +245,28 @@ test "output resolution recognizes standard dimensions on either axis" {
     assert format_output_path(a, choice, "<VRes>") == "840"
 }
 
+test "audio path names use compact codec names with optional Atmos" {
+    assert audio_path_for(st(1, "audio", "truehd", "eng", 6, "Atmos", "", "", false, false, 0)) == "TrueHD Atmos"
+    assert audio_path_for(st(1, "audio", "truehd", "eng", 6, "", "", "", false, false, 0)) == "TrueHD"
+    assert audio_path_for(st(1, "audio", "eac3", "eng", 6, "", "", "", false, false, 0)) == "EAC3"
+    assert audio_path_for(st(1, "audio", "ac3", "eng", 6, "", "", "", false, false, 0)) == "AC3"
+    assert audio_path_for(st(1, "audio", "dts", "eng", 6, "HD MA", "", "", false, false, 0)) == "DTSHD-MA"
+    assert audio_path_for(st(1, "audio", "dts", "eng", 6, "HD HRA", "", "", false, false, 0)) == "DTSHD"
+    assert audio_path_for(st(1, "audio", "dts", "eng", 6, "", "", "", false, false, 0)) == "DTS"
+    assert audio_path_for(st(1, "audio", "aac", "eng", 2, "Dolby Atmos", "", "", false, false, 0)) == "AAC Atmos"
+    assert audio_path_for(st(1, "audio", "aac", "eng", 6, "", "", "", false, false, 0)) == "AAC"
+    // FLAC and PCM default to E-AC-3 transcodes.
+    assert audio_path_for(st(1, "audio", "flac", "eng", 2, "", "", "", false, false, 0)) == "EAC3"
+    let transcode_aac = an([
+        st(0, "video", "h264", "und", 0, "", "", "", false, false, 96),
+        st(1, "audio", "ac3", "eng", 6, "", "", "", false, false, 0),
+    ])
+    let choice = default_mapping(transcode_aac)
+    choice.tracks[1].action = "transcode"
+    choice.tracks[1].preset = "aac"
+    assert format_output_path(transcode_aac, choice, "<Audio>") == "AAC"
+}
+
 test "generated names sanitize illegal filename characters" {
     assert sanitize_filename("Movie: The Sequel") == "Movie - The Sequel"
     assert sanitize_filename("Face/Off") == "Face - Off"
@@ -263,9 +294,9 @@ test "custom output formats substitute lookup placeholders" {
     choice.title = "The Matrix"
     choice.year = "1999"
     let custom = "Movies/<Title> (<Year>)/<Title> - <VRes>p - <Audio>.<Ext>"
-    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos.mkv"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - TrueHD Atmos.mkv"
     choice.output = "movie.mp4"
-    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - Dolby TrueHD Atmos.mp4"
+    assert format_output_path(a, choice, custom) == "Movies/The Matrix (1999)/The Matrix - 2160p - TrueHD Atmos.mp4"
     // Substituted values are not re-scanned for placeholders; generated
     // paths are sanitized for illegal filename characters.
     choice.title = "Literal <Year>"

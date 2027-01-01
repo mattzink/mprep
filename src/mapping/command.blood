@@ -576,11 +576,59 @@ fn audio_base_title(s: StreamInfo, action: str, preset: str) -> str {
     title
 }
 
-/// The audio codec title without a channel designation: codec table plus an
-/// Atmos suffix when present. Used for the `<Audio>` output-path placeholder.
+fn stream_has_atmos(s: StreamInfo) -> bool {
+    s.profile.contains("Atmos") || s.codec_long.contains("Atmos") || s.title.contains("Atmos")
+}
+
+/// The audio codec title without a channel designation: full codec table
+/// plus an Atmos suffix when present. Used for default track titles.
 fn audio_codec_title(s: StreamInfo, action: str, preset: str) -> str {
     let base = audio_base_title(s, action, preset)
-    if s.profile.contains("Atmos") || s.codec_long.contains("Atmos") || s.title.contains("Atmos") {
+    if stream_has_atmos(s) {
+        return "${base} Atmos"
+    }
+    base
+}
+
+/// The compact codec name used by the `<Audio>` output-path placeholder:
+/// short common names plus an Atmos suffix when present.
+fn audio_short_title(s: StreamInfo, action: str, preset: str) -> str {
+    let base = "Audio"
+    if action == "transcode" {
+        let (target, _) = transcode_spec(preset, s.channels)
+        if target == "eac3" {
+            base = "EAC3"
+        } else if target == "aac" {
+            base = "AAC"
+        } else if target == "opus" {
+            base = "Opus"
+        }
+    } else if s.codec == "truehd" {
+        base = "TrueHD"
+    } else if s.codec == "eac3" {
+        base = "EAC3"
+    } else if s.codec == "ac3" {
+        base = "AC3"
+    } else if s.codec.contains("dts") {
+        if s.profile.contains("HD MA") {
+            base = "DTSHD-MA"
+        } else if s.profile.contains("HD HRA") || s.codec_long.contains("High Resolution") {
+            base = "DTSHD"
+        } else {
+            base = "DTS"
+        }
+    } else if s.codec == "aac" {
+        base = "AAC"
+    } else if s.codec == "alac" {
+        base = "ALAC"
+    } else if s.codec == "flac" {
+        base = "FLAC"
+    } else if s.codec == "opus" {
+        base = "Opus"
+    } else if s.codec.starts_with("pcm") {
+        base = "PCM"
+    }
+    if stream_has_atmos(s) {
         return "${base} Atmos"
     }
     base
@@ -946,7 +994,7 @@ fn standard_vres(width: u64, height: u64) -> u64 {
 
 /// The pieces a lookup match output format substitutes: sanitized title,
 /// year, standardized vertical resolution digits, first mapped audio's
-/// effective track title, and the container extension.
+/// compact codec name or track-title override, and the container extension.
 priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str, str, str) {
     let chosen_title = std.text.trim(if choice.title.len() > 0 { choice.title.clone() } else { file_stem(analysis.file) })
     let fallback_title = file_stem(analysis.file)
@@ -979,7 +1027,7 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
             let .Some((action, preset)) = choice_for(choice, s.index) else { continue }
             if action != "skip" {
                 let override = track_title_of(choice, s.index)
-                let raw = if override.len() > 0 { override } else { audio_codec_title(s, action, preset) }
+                let raw = if override.len() > 0 { override } else { audio_short_title(s, action, preset) }
                 audio_name = sanitize_filename(raw)
                 break
             }
@@ -994,12 +1042,13 @@ priv fn output_fields(analysis: Analysis, choice: UserMapping) -> (str, str, str
 /// The default output path proposed after a lookup match selection:
 /// `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.<ext>`, where VRes is
 /// the first mapped video's standardized vertical resolution and Audio is
-/// its track-title override when
-/// set, otherwise its codec name (with `Atmos` where applicable, without the
-/// channel suffix that default track titles carry). Missing year, resolution
-/// or audio segments are omitted; `/` in the title or audio name becomes `-` so the
-/// illegal characters in substituted values are smart-replaced. The extension
-/// follows the current output path's container (`.mkv` by default).
+/// its track-title override when set, otherwise its compact codec name
+/// (`AAC`, `AC3`, `EAC3`, `TrueHD`, `DTS`, `DTSHD`, `DTSHD-MA`, etc.) with
+/// `Atmos` where applicable, without the channel suffix that default track
+/// titles carry. Missing year, resolution or audio segments are omitted; `/`
+/// in the title or audio name becomes `-` so the illegal characters in
+/// substituted values are smart-replaced. The extension follows the current
+/// output path's container (`.mkv` by default).
 pub fn matched_output_path(analysis: Analysis, choice: UserMapping) -> str {
     let (title, year, vres, audio_name, ext) = output_fields(analysis, choice)
     let base = if year.len() > 0 { "${title} (${year})" } else { title }
