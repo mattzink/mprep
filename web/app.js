@@ -1101,10 +1101,15 @@ function renderPanels() {
           roRow('Codec', codecLabel(s)),
           roRow('Language', s.language),
         ];
-        // The builder strips video metadata, so the right side never turns
-        // editable, and a skipped row hides it entirely.
+        // The builder strips video metadata, so the target title is blank
+        // unless the user types an override; a skipped row hides it entirely.
         const right = track.action === 'skip' ? [] : [
-          roRow('Title', s.title),
+          compRow('Title', textField({
+            key: `ttl:v:${s.index}`,
+            value: track.track_title,
+            placeholder: '',
+            oninput: (v) => { track.track_title = v; schedulePreview(); },
+          })),
           roRow('Codec', codecLabel(s)),
           roRow('Language', s.language),
         ];

@@ -129,7 +129,10 @@ Digital+` while a manually copied FLAC track keeps `FLAC Lossless`.
 Subtitle titles default to `English`, `English (Forced)` or `English SDH`
 from disposition/title tags and the second-subtitle frame-count heuristic;
 external SRTs derive the same titles from their file names unless the mapping
-overrides them per SRT (`srt_titles` entries keyed by the SRT name). Input
+overrides them per SRT (`srt_titles` entries keyed by the SRT name). Stream
+metadata is cleared before tagging (`-map_metadata:s:v/a/s -1`), so the
+copied video title is blank by default and an explicit video title override
+is written back as `-metadata:s:0 title=…`. Input
 languages of `und` or missing default to `eng`; other languages keep their
 own tag unless the user overrides the select.
 
@@ -357,11 +360,15 @@ loaded input's embedded title tag and file name to `POST /api/lookup`; the
 server searches Wikipedia (keyless, through the injected `http.Client`
 capability backed by the single-hop `ClientFetch` transport), then ranks up
 to eight search hits and fetches their intro extracts in one call. Query
-building and ranking clean both the title tag and the file name the same way
-(separators, release tags like resolutions/sources/codecs/audio/edition
-words, and year markers stripped; a year marker is kept as a hint), and try
-the title-tag query first with the file-name query as a fallback when no film
-candidate ranks. Candidates are scored by character edit distance and token
+building and ranking clean both the title tag and the file name the same way:
+separators and known release tags (resolutions/sources/codecs/audio/edition
+words) are stripped, and everything from the first release tag or trailing
+release year onward is cut, so unknown tags and release-group brackets such
+as `[Ben The Men]` cannot poison the query; year-shaped words inside a title
+(e.g. `Blade Runner 2049`) stay when they precede the release year. Queries
+try the title tag first, then the file name, each with the release year and
+then without it as a fuzzier retry when nothing film-like ranks. Candidates
+are scored by character edit distance and token
 overlap against both names, pages whose short description marks them as a
 film/movie win (a film-only pool is tried before accepting a non-film
 fallback), and up to five matches return a cleaned title (Wikipedia's
@@ -381,17 +388,19 @@ Each row's components carry the stream's metadata: a Title box, a Codec box
 and a Language box — read-only on the left with the input's values. The
 right side swaps components for native controls by the row's state: Copy
 opens the metadata edits — the track-title field (the mapping's
-`track_title` override, empty leaving the builder's computed title in place;
-the input placeholder shows the server-computed default — the audio codec
-title or the subtitle's `English` / `English SDH` name) and a language select
-— and Transcode additionally opens the codec select whose options name codec,
+`track_title` override; audio and subtitle inputs show the server-computed
+default as placeholder — the audio codec title or the subtitle's `English` /
+`English SDH` name — while video's target title is blank by default because
+video metadata is stripped, and typing there writes an explicit video title)
+and, for audio and subtitles, a language select. Transcode additionally
+opens the codec select whose options name codec,
 bitrate and rate mode (Auto / E-AC-3 256k/768k CBR, AAC 256k CBR, Opus 192k
 VBR, E-AC-3 640k CBR; the empty Auto preset is the default E-AC-3 bitrate
 rule); Skip
 removes the right-side components entirely (leaving only the left mirror and
 the middle cycle button), because a skipped stream has nothing in the output
-to shape. Video rows never turn editable on the right: the builder strips
-video metadata, and Skip hides that mirror too. The language select offers a fixed common list, adding
+to shape. Video rows keep read-only Codec and Language boxes beside the
+editable Title. The language select offers a fixed common list, adding
 the track's own language when it sits outside the list; `und`/missing input
 languages default to `eng`, and other languages keep their own tag unless the
 select overrides them. External SRTs sit in the Subtitles section as rows

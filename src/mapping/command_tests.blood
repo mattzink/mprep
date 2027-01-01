@@ -784,7 +784,7 @@ test "track title overrides replace the computed titles" {
     ])
     let choice = UserMapping {
         tracks: [
-            TrackChoice { index: 0, action: "copy", preset: "" },
+            TrackChoice { index: 0, action: "copy", preset: "", track_title: "Main Video" },
             TrackChoice { index: 1, action: "copy", preset: "", track_title: "Commentary" },
             TrackChoice { index: 2, action: "copy", preset: "", track_title: "English commentary" },
         ],
@@ -792,10 +792,12 @@ test "track title overrides replace the computed titles" {
     }
     let argv = build_command(a, choice, IN, CH, 1, OUT, [])?
     let joined = std.text.join(argv, " ")
+    assert joined.contains("-metadata:s:0 title=Main Video")
     assert joined.contains("-metadata:s:1 title=Commentary")
     assert joined.contains("-metadata:s:2 title=English commentary")
 
-    // Empty overrides keep the computed titles.
+    // Empty overrides: audio/subtitles use computed defaults, while the
+    // video title stays blank because video metadata is stripped.
     let empty = UserMapping {
         tracks: [
             TrackChoice { index: 0, action: "copy", preset: "" },
@@ -805,6 +807,7 @@ test "track title overrides replace the computed titles" {
         title: "", year: "", comment: "",
     }
     let base = std.text.join(build_command(a, empty, IN, CH, 1, OUT, [])?, " ")
+    assert !base.contains("-metadata:s:0")
     assert base.contains("-metadata:s:1 title=AAC Stereo")
     assert base.contains("-metadata:s:2 title=English")
 }

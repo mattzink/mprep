@@ -22,7 +22,9 @@ row: the stream's common line reads once across the split in yellow
 (`Stream 1`, `Stream 2`, …; external SRT rows say `File 'name'`), alternating
 rows wear a zebra tint, the two sides use the same components —
 read-only Title / Codec / Language boxes on the left, a mirrored right side
-that swaps them for native controls by state: title and language on Copy,
+that swaps them for native controls by state: a title override on Copy
+(audio/subtitle placeholders show computed defaults; the video target title
+starts blank because video metadata is stripped), language on audio/subtitles,
 codec select on Transcode, nothing on Skip — a Title-section Look up button
 that fills title, year and synopsis from online search (with a match chooser
 when several films arise) and updates the output path to

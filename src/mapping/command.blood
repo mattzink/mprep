@@ -727,12 +727,14 @@ pub fn build_command(
 
     // Video slot: the first video stream whose action is not skip. Only copy
     // is legal for video, so any mapped video lands in output slot 0.
+    let video_source = 0u64
     let video_mapped = for s in analysis.streams {
         if s.kind == "video" {
             let .Some((action, _)) = choice_for(choice, s.index) else { continue }
             if action != "skip" {
                 args.push("-map")
                 args.push("0:${s.index}")
+                video_source = s.index
                 break true
             }
         }
@@ -811,6 +813,16 @@ pub fn build_command(
     if choice.comment.len() > 0 {
         args.push("-metadata")
         args.push("COMMENT=${choice.comment}")
+    }
+
+    // Video stream metadata is stripped above, so the output video title is
+    // blank by default; an explicit override writes it back on slot 0.
+    if video_mapped {
+        let video_title = track_title_of(choice, video_source)
+        if video_title.len() > 0 {
+            args.push("-metadata:s:0")
+            args.push("title=${video_title}")
+        }
     }
 
     // Track tagging in output-slot order: audio, embedded subtitles, then

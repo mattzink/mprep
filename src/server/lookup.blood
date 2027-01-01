@@ -82,20 +82,34 @@ pub fn is_year_token(tok: str) -> bool {
 }
 
 // A searchable title from open text (an embedded tag or a file stem):
-// release tags and year markers stripped; year-shaped titles ("1917") stay.
+// everything from the first known release tag on is dropped, and a trailing
+// release year plus anything after it is cut off (so release-group names like
+// `[Ben The Men]` never reach the query). A year-shaped title ("1917") or a
+// year inside a title ("Blade Runner 2049") stays when it is not the release
+// year.
 pub fn clean_title_text(text: str) -> str {
-    let kept: Vec<str> = []
     let tokens = text_tokens(text)
+    let kept: Vec<str> = []
     for i in 0..tokens.len() {
-        if !is_junk(tokens[i]) {
-            kept.push(tokens[i].clone())
+        if is_junk(tokens[i]) {
+            break
+        }
+        kept.push(tokens[i].clone())
+    }
+    if kept.len() == 0 {
+        return ""
+    }
+    // The last year-shaped token after a title word is the release year;
+    // truncate there so unknown tags after it cannot poison the query.
+    let cut = kept.len()
+    for i in 0..kept.len() {
+        if i > 0 && is_year_token(kept[i]) {
+            cut = i
         }
     }
     let words: Vec<str> = []
-    for i in 0..kept.len() {
-        if !is_year_token(kept[i]) {
-            words.push(kept[i].clone())
-        }
+    for i in 0..cut {
+        words.push(kept[i].clone())
     }
     if words.len() == 0 {
         return std.text.join(kept, " ")
@@ -107,20 +121,18 @@ pub fn clean_file_title(file: str) -> str {
     clean_title_text(mapping.file_stem(file))
 }
 
-// The first year-shaped token in open text, unless the whole text is just a
-// year-shaped title.
+// The last release-year-shaped token before the release tags, unless the
+// whole text is just a year-shaped title.
 pub fn year_in_text(text: str) -> str {
     let tokens = text_tokens(text)
     let non_year = 0u64
     let year = ""
     for i in 0..tokens.len() {
         if is_junk(tokens[i]) {
-            continue
+            break
         }
         if is_year_token(tokens[i]) {
-            if year.len() == 0 {
-                year = tokens[i].clone()
-            }
+            year = tokens[i].clone()
         } else {
             non_year += 1
         }
@@ -144,19 +156,30 @@ priv fn with_year(query: str, year: str) -> str {
 }
 
 // Search queries in priority order: the cleaned title tag first when it
-// says something, then the cleaned file name when it differs. Both are
+// says something, then the cleaned file name when it differs, each with the
+// release year first and then without it as a fuzzier retry. Both are
 // checked against the release tags so a dirty tag cannot poison the query.
 pub fn lookup_queries(title: str, file: str) -> Vec<str> {
     let clean_t = clean_title_text(title)
     let clean_f = clean_file_title(file)
     let file_y = file_year(file)
     let year = if file_y.len() > 0 { file_y } else { year_in_text(title) }
-    let out: Vec<str> = []
+    let bases: Vec<str> = []
     if clean_t.len() > 0 {
-        out.push(with_year(clean_t, year))
+        bases.push(clean_t.clone())
     }
     if clean_f.len() > 0 && clean_f != clean_t {
-        let q = with_year(clean_f, year)
+        bases.push(clean_f)
+    }
+    let out: Vec<str> = []
+    for i in 0..bases.len() {
+        let q = with_year(bases[i], year)
+        if !out.contains(q) {
+            out.push(q)
+        }
+    }
+    for i in 0..bases.len() {
+        let q = bases[i].clone()
         if !out.contains(q) {
             out.push(q)
         }

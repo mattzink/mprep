@@ -22,8 +22,9 @@ as they land.
   the file list, the links reply, the analysis reply with its default mapping,
   the command endpoint for both a built preview and a rejected mapping, and
   the lookup route; the CLI parser accepts `--links` pairs and rejects
-  malformed or non-http(s) entries; the lookup module's title/file cleaning (including dirty
-  embedded tags and the file-name query fallback), fuzzy ranking,
+  malformed or non-http(s) entries; the lookup module's title/file cleaning
+  (including dirty embedded tags, release-group tags after the year, and the
+  file-name and year-less query fallbacks), fuzzy ranking,
   disambiguator stripping, year and synopsis extraction and its live
   two-step Wikipedia fetch over a stub HTTP client are unit-tested; the mapping package's parsers, chapter
   cleaner, defaults, `preview_command`, extension-selected container variants
@@ -64,8 +65,9 @@ as they land.
   startup sweep of stale temp files, and graceful `SIGTERM` shutdown of a
   running fake-`ffmpeg` job (and of an idle server) exiting 0 after removing
   the active job's temp files and partial output; produced media is checked
-  with ffprobe (copied video, mapped audio with its
-  codec-based track title and `eng` language, subtitle tracks with their
+  with ffprobe (copied video with no default title, mapped audio with its
+  codec-based track title and `eng` language, a video title override written
+  to the video stream, subtitle tracks with their
   English/forced/SDH titles, a custom external-SRT title override, title
   metadata, custom chapter titles, default `Chapter N` chapter titles, and a
   chapter-skip output with no chapters). Rejected requests leave the server
@@ -111,8 +113,10 @@ as they land.
   / Language boxes and the right side swaps them for native controls by
   state (Copy: track-title input whose placeholder shows the server-computed
   default like `AAC Stereo` / `English SDH`, and language select defaulting
-  `und` to `eng`; Transcode: codec select too; Skip: right side disappears
-  entirely; video rows never editable), the Chapters section is one row whose left/right
+  `und` to `eng`; video rows have an editable Title starting blank with
+  read-only Codec/Language boxes and an override writes the video title;
+  Transcode: codec select too; Skip: right side disappears
+  entirely), the Chapters section is one row whose left/right
   sides stack every chapter entry keyed by its time span, with the input
   title on the left and an editable Title box on the right defaulting to
   `Chapter 1`, `Chapter 2`, …, plus one shared Copy Source / Use Default

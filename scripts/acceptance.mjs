@@ -181,7 +181,9 @@ try {
   check(outProbe !== null, 'ffprobe reads the converted file')
   if (outProbe) {
     const streams = outProbe.streams
-    check(streams.some((s) => s.codec_type === 'video' && s.codec_name === 'h264'), 'output carries the copied h264 video')
+    const videoStreams = streams.filter((s) => s.codec_type === 'video')
+    check(videoStreams.some((s) => s.codec_name === 'h264'), 'output carries the copied h264 video')
+    check(!videoStreams[0]?.tags?.title, 'video track has no default title')
     const audioStreams = streams.filter((s) => s.codec_type === 'audio')
     check(audioStreams.length === 1, 'output carries the mapped audio track')
     check(audioStreams[0]?.tags?.title === 'AAC Mono', 'audio track gets the codec-based title')
@@ -219,6 +221,22 @@ try {
   const customTitles = (customProbe?.chapters ?? []).map((c) => c.tags?.title)
   check(customTitles[0] === 'Intro' && customTitles[1] === 'Custom Ending', `custom chapter titles written, got ${customTitles.join(', ')}`)
   info('custom chapter titles')
+
+  // 1b2. A video stream title override is written to the copied video track;
+  // without an override the video title remains blank.
+  const videoTitleMap = {
+    ...mapping,
+    output: 'movie-video-title.mkv',
+    tracks: mapping.tracks.map((t) => t.index === 0 ? { ...t, track_title: 'Main Video' } : t),
+  }
+  const videoTitleWrite = await post('/api/write', { file: 'movie.mkv', mapping: videoTitleMap })
+  check(videoTitleWrite.ok, `video title write accepted (${videoTitleWrite.error})`)
+  const videoTitleJob = await waitJob(videoTitleWrite.job)
+  check(videoTitleJob.state === 'done', 'video title job finished done')
+  const videoTitleProbe = probe(join(MEDIA, videoTitleWrite.output))
+  const videoTitleStream = (videoTitleProbe?.streams ?? []).find((s) => s.codec_type === 'video')
+  check(videoTitleStream?.tags?.title === 'Main Video', `video title override written, got ${videoTitleStream?.tags?.title}`)
+  info('video title override')
 
   // 1c. An external SRT title override is keyed by its analysis name and
   // written to the output subtitle track title.
