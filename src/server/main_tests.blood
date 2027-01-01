@@ -1,6 +1,10 @@
 namespace server
 
 layer Media.Stub: Media {
+    fn version() -> VersionReply {
+        VersionReply { version: APP_VERSION.clone() }
+    }
+
     fn links() -> Vec<NavLink> {
         [NavLink { label: "Homepage", url: "http://home.test/" }]
     }
@@ -143,6 +147,15 @@ test "output existence check resolves paths under the media root" {
         assert output_file_exists("/media", nested, clash)
         clash.output = "../escape.mkv"
         assert !output_file_exists("/media", nested, clash)
+    }
+}
+
+test "version route returns the stamped version" {
+    provide { Media.Stub, Media.Http.App, http.Call.Loopback } {
+        let api = Media.Http.Client { base: "http://local" }
+        let got = api.version()?
+        assert got.version == APP_VERSION
+        assert got.version.starts_with("v")
     }
 }
 

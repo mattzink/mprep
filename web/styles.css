@@ -44,10 +44,25 @@ body {
   gap: 12px;
 }
 
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
 .topbar h1 {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
+  line-height: 1.1;
+}
+
+.app-version {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .status {

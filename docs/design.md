@@ -21,6 +21,8 @@ server-side.
   `std.sys.spawn_io`, capturing output and reaping children without traps.
 - The **frontend** (`web`) is plain HTML, CSS and vanilla JavaScript — one
   static page with one ES module, no framework, no npm and no build step. The
+  topbar shows the `mprep` title with the server's stamped version underneath
+  (fetched from `/api/version`). The
   server's static layer serves it at `/` and the root asset paths directly
   from the source tree with `Cache-Control: no-store` so a reload picks up
   frontend edits instead of reusing a stale module.
@@ -61,7 +63,10 @@ server-side.
 ## Build, CI and release
 
 `mise run build` runs `blood check` and `blood lint` and builds the single
-`dist/mprep` executable; `mise run test` runs the Blood test suites. Linux CI
+`dist/mprep` executable; `mise run test` runs the Blood test suites. The
+user-facing version is the `APP_VERSION` constant in `src/server/version.blood`
+(committed as the latest released tag; the release workflow rewrites it from
+the computed release version before building). Linux CI
 and release builds run on Ubuntu 22.04 (glibc 2.35) rather than a floating
 latest runner, and the release job rejects a binary whose highest required
 GLIBC symbol is newer than 2.35 so the archive stays runnable on current
@@ -460,6 +465,8 @@ reflects the newly written file.
 
 ## Server routes
 
+- `GET /api/version` — `{ version }`: the service version shown under the
+  topbar title (e.g. `v0.1.7`).
 - `GET /api/links` — the configured top-right UI links as `{ label, url }`
   entries (`[]` when none were passed).
 - `GET /api/files` — media files under the root, recursively, most recently

@@ -1402,6 +1402,16 @@ function renderLinks(links) {
   nav.hidden = items.length === 0;
 }
 
+async function loadVersion() {
+  try {
+    const res = await fetch('/api/version');
+    if (!res.ok) return;
+    const reply = await res.json();
+    const el = $('app-version');
+    if (el) el.textContent = reply.version || '';
+  } catch {}
+}
+
 async function loadLinks() {
   try {
     const res = await fetch('/api/links');
@@ -1447,6 +1457,7 @@ function wireStaticControls() {
 
 async function init() {
   wireStaticControls();
+  loadVersion();
   loadLinks();
   state.filesLoading = true;
   setStatus('Scanning media…');

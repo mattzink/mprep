@@ -148,7 +148,10 @@ try {
   const rootHtml = await rootPage.text()
   check(rootPage.status === 200 && rootHtml.includes('/app.js'), 'root URL serves the UI')
   check(rootPage.headers.get('cache-control') === 'no-store', 'root UI is served no-store')
+  check(rootHtml.includes('id="app-version"'), 'root UI carries the version slot')
   check(rootHtml.includes('id="top-links"'), 'root UI carries the top-links container')
+  const version = await get('/api/version')
+  check(/^v\d+\.\d+\.\d+/.test(version.version ?? ''), `version route returns a v-prefixed version, got '${version.version}'`)
   for (const asset of ['/styles.css', '/app.js']) {
     const res = await fetch(base + asset)
     check(res.status === 200, `${asset} is served`)

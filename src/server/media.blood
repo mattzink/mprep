@@ -10,6 +10,11 @@ pub struct NavLink {
 }
 
 @derive(std.Json)
+pub struct VersionReply {
+    pub version: str
+}
+
+@derive(std.Json)
 pub struct AnalysisRequest {
     pub file: str
 }
@@ -80,6 +85,9 @@ pub struct WriteReply {
 
 @derive(http.Api)
 service Media {
+    @http.get(path: "/api/version")
+    fn version() -> VersionReply
+
     @http.get(path: "/api/links")
     fn links() -> Vec<NavLink>
 
@@ -275,6 +283,10 @@ priv fn write_error(message: str) -> WriteReply {
 }
 
 layer Media.Live(root: str, output_format: str, nav_links: Vec<NavLink>): Media needs { std.sys.Fs, std.sys.Process, http.Client, Jobs } {
+    fn version() -> VersionReply {
+        VersionReply { version: APP_VERSION.clone() }
+    }
+
     fn links() -> Vec<NavLink> {
         nav_links.clone()
     }

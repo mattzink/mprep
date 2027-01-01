@@ -13,8 +13,9 @@ npm, no build step. All tooling is managed by [mise](https://mise.jdx.dev).
 
 ## Status
 
-The plain HTML frontend serves at `/` (an optional `--links` list adds link
-shortcuts to the top-right of the header) — a FILE section
+The plain HTML frontend serves at `/` — the header shows `mprep` with the
+service version beneath it (e.g. `v0.1.7`), and an optional `--links` list
+adds link shortcuts to the top-right — a FILE section
 first (input path with a media-file dropdown picker and an editable output
 path whose `.mkv`/`.mp4` extension selects the container), then the input analysis grouped
 into Title / Video / Audio / Chapters / Subtitles sections, every stream one

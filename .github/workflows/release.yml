@@ -79,6 +79,19 @@ jobs:
       - run: mise install
 
       - run: mise run setup
+
+      - name: Stamp version
+        env:
+          APP_VERSION: v${{ needs.version.outputs.version }}
+        run: |
+          cat > src/server/version.blood <<EOF
+          namespace server
+
+          /// The user-facing service version shown in the UI header; release builds
+          /// stamp this file from the computed release tag.
+          pub const APP_VERSION: str = "${APP_VERSION}"
+          EOF
+
       - run: mise run build
 
       - name: Verify GLIBC compatibility

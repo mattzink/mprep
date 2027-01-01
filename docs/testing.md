@@ -50,8 +50,9 @@ as they land.
 - Acceptance harness: `mise run acceptance` (`node scripts/acceptance.mjs`
   after `mise run build` and `mise run fixtures`) boots `dist/mprep` on a free loopback port against
   a scratch copy of `tmp/fixtures` under `tmp/acceptance/` and drives the
-  write path end to end: file listing and analysis, the configured `/api/links`
-  reply and top-links container in the served page, a default conversion
+  write path end to end: file listing and analysis, the `/api/version` reply
+  and version slot in the served page, the configured `/api/links`
+  reply and top-links container, a default conversion
   through the job queue with ffmpeg log capture, an existing output path
   overwritten in place after the preview flags it, a nested missing output
   directory reported by the preview and created recursively by the write path,
@@ -76,9 +77,10 @@ as they land.
   answering, and a missing input degrades the call.
 - Live browser check: `mise run serve -- --root tmp/fixtures --links
   'Homepage:http://home.com:8080/hi,Search:https://google.com'`, open
-  `http://127.0.0.1:8080/`, and drive it — the header's top-right shows the
-  configured `Homepage` and `Search` links (opening in new tabs; without
-  `--links` the nav is hidden), a `Scanning media…` spinner shows
+  `http://127.0.0.1:8080/`, and drive it — the header shows `mprep` with the
+  version beneath it (`v0.1.7` on the current release) and its top-right
+  shows the configured `Homepage` and `Search` links (opening in new tabs;
+  without `--links` the nav is hidden), a `Scanning media…` spinner shows
   while the initial listing loads (visible on a large library or a delayed
   `/api/files`), then the status line names the selected file, the FILE
   section comes first: its left Path box shows the
