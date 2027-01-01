@@ -290,7 +290,8 @@ The frontend is `web/index.html`, `web/styles.css` and
 and forwards everything else to the API routes, so UI and API share one
 origin under the configured listen address. The header's top-right carries
 optional external links from `--links`, fetched from `GET /api/links` and
-rendered as anchors opening in a new tab; startup validation restricts them to
+rendered as anchors opening in a new tab, each prefixed with a decorative
+`🔗` link icon; startup validation restricts them to
 `http://`/`https://` URLs, and with no configured links the nav stays hidden.
 
 The analysis is shown as grouped sections — File, Title, Video, Audio,

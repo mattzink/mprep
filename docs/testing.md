@@ -79,8 +79,9 @@ as they land.
   'Homepage:http://home.com:8080/hi,Search:https://google.com'`, open
   `http://127.0.0.1:8080/`, and drive it — the header shows `mprep` with the
   version beneath it (`v0.1.7` on the current release) and its top-right
-  shows the configured `Homepage` and `Search` links (opening in new tabs;
-  without `--links` the nav is hidden), a `Scanning media…` spinner shows
+  shows the configured `Homepage` and `Search` links prefixed with `🔗`
+  (opening in new tabs; without `--links` the nav is hidden), a `Scanning
+  media…` spinner shows
   while the initial listing loads (visible on a large library or a delayed
   `/api/files`), then the status line names the selected file, the FILE
   section comes first: its left Path box shows the

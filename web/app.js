@@ -1396,7 +1396,9 @@ function renderLinks(links) {
       href: url,
       target: '_blank',
       rel: 'noopener noreferrer',
-    }, label));
+    },
+      h('span', { class: 'link-icon', 'aria-hidden': 'true' }, '🔗'),
+      label));
   }
   nav.replaceChildren(...items);
   nav.hidden = items.length === 0;

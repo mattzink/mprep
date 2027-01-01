@@ -89,12 +89,20 @@ body {
 }
 
 .top-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--focus);
   text-decoration: none;
 }
 
 .top-links a:hover {
   text-decoration: underline;
+}
+
+.top-links .link-icon {
+  font-size: 12px;
+  text-decoration: none;
 }
 
 .panels {

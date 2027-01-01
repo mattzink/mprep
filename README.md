@@ -203,8 +203,9 @@ The server binary takes its configuration from CLI options only. Run `mprep
   Empty formats, absolute/traversal paths, and unknown or unclosed
   placeholders are rejected at startup.
 - `--links LIST` — comma-separated `Label:URL` links shown at the top-right
-  of the web UI, opened in a new tab. Each URL must start with `http://` or
-  `https://`; malformed entries are rejected at startup. Example:
+  of the web UI with a `🔗` icon, opened in a new tab. Each URL must start
+  with `http://` or `https://`; malformed entries are rejected at startup.
+  Example:
   `--links 'Homepage:http://home.com:8080/hi,Search:https://google.com'`.
 
 ```sh
