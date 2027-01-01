@@ -23,8 +23,9 @@ as they land.
   the command endpoint for both a built preview and a rejected mapping, and
   the lookup route; the CLI parser accepts `--links` pairs and rejects
   malformed or non-http(s) entries; the lookup module's title/file cleaning
-  (including dirty embedded tags, release-group tags after the year, and the
-  file-name and year-less query fallbacks), fuzzy ranking,
+  (including dirty embedded tags, release-group tags after the year, manual
+  title/year overrides, and the file-name and year-less query fallbacks),
+  fuzzy ranking,
   disambiguator stripping, year and synopsis extraction and its live
   two-step Wikipedia fetch over a stub HTTP client are unit-tested; the mapping package's parsers, chapter
   cleaner, defaults, `preview_command`, extension-selected container variants
@@ -196,9 +197,10 @@ as they land.
   with `matched_output` in that shape and one started with `--links
   'Homepage:http://home.test:8080/hi,Search:https://google.test/'` answers
   `/api/links` with those entries. Posting
-  `{ title, file }` to `POST /api/lookup` searches Wikipedia for film
+  `{ title, year, file }` to `POST /api/lookup` searches Wikipedia for film
   candidates (for example `The.Matrix.1999.1080p.mkv` ranks The Matrix first
-  with its 1999 year and intro synopsis); outside the network it answers
+  with its 1999 year and intro synopsis; a manual right-side Title/Year
+  overrides the embedded tag and file-derived year); outside the network it answers
   `{ ok: false, matches: [], error: … }` rather than failing the request.
 - Error paths degrade the call: a traversal attempt and an unknown file both
   come back 404 without touching the service.

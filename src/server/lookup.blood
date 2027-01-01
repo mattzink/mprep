@@ -7,8 +7,12 @@ namespace server
 
 @derive(std.Json)
 pub struct LookupRequest {
-    /// The input's embedded title tag (may be empty).
+    /// Search title: a manually edited right-side title, otherwise the
+    /// input's embedded title tag (may be empty).
     pub title: str
+    /// Manually edited right-side year override (empty falls back to the
+    /// title/file year).
+    pub year: str = ""
     /// The input's file name under the media root.
     pub file: str
 }
@@ -155,15 +159,28 @@ priv fn with_year(query: str, year: str) -> str {
     }
 }
 
+priv fn effective_year(title: str, file: str, year_override: str) -> str {
+    let override_year = std.text.trim(year_override)
+    if override_year.len() > 0 {
+        return override_year.clone()
+    }
+    let file_y = file_year(file)
+    if file_y.len() > 0 {
+        file_y
+    } else {
+        year_in_text(title)
+    }
+}
+
 // Search queries in priority order: the cleaned title tag first when it
 // says something, then the cleaned file name when it differs, each with the
 // release year first and then without it as a fuzzier retry. Both are
 // checked against the release tags so a dirty tag cannot poison the query.
-pub fn lookup_queries(title: str, file: str) -> Vec<str> {
+// A manually entered search year overrides the title/file-derived year.
+pub fn lookup_queries(title: str, file: str, year_override: str) -> Vec<str> {
     let clean_t = clean_title_text(title)
     let clean_f = clean_file_title(file)
-    let file_y = file_year(file)
-    let year = if file_y.len() > 0 { file_y } else { year_in_text(title) }
+    let year = effective_year(title, file, year_override)
     let bases: Vec<str> = []
     if clean_t.len() > 0 {
         bases.push(clean_t.clone())
@@ -363,9 +380,9 @@ priv fn looks_like_film(p: LookupPage) -> bool {
     intro.contains("film") || intro.contains("movie")
 }
 
-priv fn rank_pool(title: str, file: str, pages: Vec<LookupPage>, films_only: bool) -> Vec<LookupMatch> {
+priv fn rank_pool(title: str, file: str, pages: Vec<LookupPage>, films_only: bool, year_override: str) -> Vec<LookupMatch> {
     let file_title = clean_file_title(file)
-    let year_hint = file_year(file)
+    let year_hint = effective_year(title, file, year_override)
     let films: Vec<(u64, LookupMatch)> = []
     let others: Vec<(u64, LookupMatch)> = []
     for i in 0..pages.len() {
@@ -430,12 +447,12 @@ pub fn clean_match_title(title: str) -> str {
     title.clone()
 }
 
-pub fn rank_matches(title: str, file: str, pages: Vec<LookupPage>) -> Vec<LookupMatch> {
-    rank_pool(title, file, pages, false)
+pub fn rank_matches(title: str, file: str, pages: Vec<LookupPage>, year_override: str) -> Vec<LookupMatch> {
+    rank_pool(title, file, pages, false, year_override)
 }
 
-pub fn rank_films(title: str, file: str, pages: Vec<LookupPage>) -> Vec<LookupMatch> {
-    rank_pool(title, file, pages, true)
+pub fn rank_films(title: str, file: str, pages: Vec<LookupPage>, year_override: str) -> Vec<LookupMatch> {
+    rank_pool(title, file, pages, true, year_override)
 }
 
 priv fn wiki_fetch(url: str) -> str needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
@@ -456,7 +473,7 @@ priv fn fetch_failure(status: u16) -> LookupReply {
 }
 
 pub fn lookup_live(req: LookupRequest) -> LookupReply needs { http.Client } {
-    let queries = lookup_queries(req.title, req.file)
+    let queries = lookup_queries(req.title, req.file, req.year)
     if queries.len() == 0 {
         return LookupReply { ok: false, matches: [], error: "No title or file name to search" }
     }
@@ -493,12 +510,12 @@ pub fn lookup_live(req: LookupRequest) -> LookupReply needs { http.Client } {
             std.json.Bad { .. } => return LookupReply { ok: false, matches: [], error: "The lookup returned an unexpected answer" }
         }
         let pages = merge_hits(hits, extracts)
-        let films = rank_films(req.title, req.file, pages)
+        let films = rank_films(req.title, req.file, pages, req.year)
         if films.len() > 0 {
             return LookupReply { ok: true, matches: films, error: "" }
         }
         if fallback.len() == 0 {
-            fallback = rank_matches(req.title, req.file, pages)
+            fallback = rank_matches(req.title, req.file, pages, req.year)
         }
     }
     if fallback.len() > 0 {

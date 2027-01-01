@@ -26,6 +26,8 @@ const state = {
     output_missing_dir: '', audio_titles: [], subtitle_titles: [], srt_titles: [],
   },
   lookup: { loading: false, matches: [], error: '' },
+  titleEdited: false,
+  yearEdited: false,
   job: null,
   writing: false,
   writeError: '',
@@ -236,6 +238,10 @@ function resetLookup() {
 async function lookupTitle() {
   if (!state.analysis || state.lookup.loading || state.pathIssue || state.pendingPath) return;
   const a = state.analysis;
+  const manualTitle = String(state.mapping?.title ?? '').trim();
+  const manualYear = String(state.mapping?.year ?? '').trim();
+  const searchTitle = state.titleEdited ? manualTitle : (a.input_title || '');
+  const searchYear = state.yearEdited ? manualYear : '';
   const seq = ++lookupSeq;
   state.lookup = { loading: true, matches: [], error: '' };
   renderPanels();
@@ -243,7 +249,7 @@ async function lookupTitle() {
     const res = await fetch('/api/lookup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: a.input_title || '', file: a.file || '' }),
+      body: JSON.stringify({ title: searchTitle, year: searchYear, file: a.file || '' }),
     });
     if (!res.ok) throw new Error(`lookup failed (${res.status})`);
     const reply = await res.json();
@@ -273,6 +279,8 @@ async function applyLookupMatch(m) {
   state.mapping.title = m.title || '';
   state.mapping.year = m.year || '';
   state.mapping.comment = m.comment || '';
+  state.titleEdited = true;
+  state.yearEdited = true;
   resetLookup();
   renderPanels();
   // The server builds the proposed path from the mapping rules; ask it for
@@ -1055,12 +1063,20 @@ function renderPanels() {
       compRow('Title', textField({
         key: 'meta:title',
         value: choice.title,
-        oninput: (v) => { choice.title = v; schedulePreview(); },
+        oninput: (v) => {
+          choice.title = v;
+          state.titleEdited = true;
+          schedulePreview();
+        },
       })),
       compRow('Year', textField({
         key: 'meta:year',
         value: choice.year,
-        oninput: (v) => { choice.year = v; schedulePreview(); },
+        oninput: (v) => {
+          choice.year = v;
+          state.yearEdited = true;
+          schedulePreview();
+        },
       })),
       compRow('Comment', textAreaField({
         key: 'meta:comment',
@@ -1345,6 +1361,8 @@ async function loadFile(name) {
     state.pendingPath = null;
     state.pathIssue = null;
     resetLookup();
+    state.titleEdited = false;
+    state.yearEdited = false;
     state.analysis = reply.analysis;
     state.mapping = normalizeMapping(reply.default_mapping);
     state.defaultOutput = state.mapping.output || '';

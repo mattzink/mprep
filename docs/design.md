@@ -356,7 +356,9 @@ The TITLE section header carries a **Look up** button. It is disabled unless
 the Path box names an existing media file that is actually loaded: an
 unknown path, an edited-but-not-yet-loaded path, or a file still being
 analyzed disables it with a hover hint saying why. When enabled it posts the
-loaded input's embedded title tag and file name to `POST /api/lookup`; the
+search title, year and file name to `POST /api/lookup`: a manually edited
+right-side Title or Year overrides the embedded title tag or the year derived
+from the file name. The
 server searches Wikipedia (keyless, through the injected `http.Client`
 capability backed by the single-hop `ClientFetch` transport), then ranks up
 to eight search hits and fetches their intro extracts in one call. Query
@@ -468,9 +470,10 @@ reflects the newly written file.
 - `POST /api/command` — `{ analysis, mapping }` → `{ ok, args, reason,
   output_error, output_exists, output_missing_dir, matched_output,
   audio_titles, subtitle_titles, srt_titles }`.
-- `POST /api/lookup` — `{ title, file }` → `{ ok, matches, error }`: online
-  title/year/synopsis candidates ranked against the embedded title and file
-  name.
+- `POST /api/lookup` — `{ title, year, file }` → `{ ok, matches, error }`:
+  online title/year/synopsis candidates ranked against the search title
+  (manual right-side title or embedded tag) and file name, with an optional
+  manual year override.
 - `POST /api/write` — `{ file, mapping }` → `{ ok, error, job, output, argv }`:
   fresh analysis, chosen output path (overwriting an existing file),
   validation, job-unique temp chapter file, queued job.

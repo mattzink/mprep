@@ -27,7 +27,8 @@ that swaps them for native controls by state: a title override on Copy
 starts blank because video metadata is stripped), language on audio/subtitles,
 codec select on Transcode, nothing on Skip — a Title-section Look up button
 that fills title, year and synopsis from online search (with a match chooser
-when several films arise) and updates the output path to
+when several films arise; manually entered right-side Title/Year override the
+search values) and updates the output path to
 `<Title> (<Year>)/<Title> (<Year>) <VRes>p <Audio>.mkv` (smart-replacing
 illegal filename characters, e.g. `:` → ` - `, and adding a `-1`/`-2` suffix
 when the generated name already exists, while typed output names with
